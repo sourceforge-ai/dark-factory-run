@@ -404,6 +404,33 @@ class Idempotency(ServerCase):
         self.assertErr(self.srv.request("POST", "/releases", "bogus", body, key="K8"), 401, "unauthenticated")
         self.assertErr(self.srv.request("POST", "/releases", OPS, body, key="K8"), 403, "forbidden")
 
+    def test_R27_stale_time_refusal_is_stored(self):
+        self.assertEqual(self.release(day=10)[0], 201)
+        first = self.release(version="2.0.0", day=5, key="ST")
+        self.assertErr(first, 409, "stale_time")
+        self.assertEqual(self.release(version="2.0.0", day=5, key="ST"), first)
+        self.assertErr(self.release(version="3.0.0", day=11, key="ST"), 409, "idempotency_key_reuse")
+        self.assertEqual(self.release(version="3.0.0", day=11)[0], 201)     # nothing was applied meanwhile
+
+    def test_R27_token_refusals_replay(self):
+        nope = {"team_id": "nope", "token": "zz", "day": 0}
+        first = self.post("/tokens", OPS, nope, key="TK1")
+        self.assertErr(first, 404, "not_found")
+        self.assertEqual(self.post("/tokens", OPS, nope, key="TK1"), first)
+        self.assertErr(self.post("/tokens", OPS, dict(nope, token="zy"), key="TK1"), 409, "idempotency_key_reuse")
+        taken = {"team_id": "t1", "token": FEED, "day": 0}
+        first = self.post("/tokens", OPS, taken, key="TK2")
+        self.assertErr(first, 409, "token_taken")
+        self.assertEqual(self.post("/tokens", OPS, taken, key="TK2"), first)
+        self.assertErr(self.post("/tokens", OPS, dict(taken, day=1), key="TK2"), 409, "idempotency_key_reuse")
+
+    def test_R27_token_success_replay_does_not_rotate_again(self):
+        body = {"team_id": "t1", "token": "n-tok", "day": 0}
+        first = self.post("/tokens", OPS, body, key="TK3")
+        self.assertEqual(first[0], 200)
+        self.assertEqual(self.post("/tokens", OPS, body, key="TK3"), first)     # not token_taken
+        self.assertEqual(self.get("/deployments/d1", "n-tok")[0], 200)
+
     def test_R27_keys_scoped_per_caller(self):
         self.assertEqual(self.release(key="same")[0], 201)
         st, body = self.post("/plans", OPS, {"day": 0, "slots": 1}, key="same")      # other caller: no replay/reuse
@@ -568,6 +595,30 @@ class Persistence(unittest.TestCase):
         srv = self.boot()
         self.assertEqual(srv.get("/summary", OPS)[1]["day"], 7)
         self.assertEqual(srv.request("POST", "/releases", FEED, rel, key="I1")[0], 201)
+
+    def test_R9_torn_last_journal_line_tolerated(self):
+        import os
+        srv = self.boot()
+        srv.reset()
+        rel = {"package": "libz", "version": "1.0.0", "day": 4}
+        first = srv.post("/releases", FEED, rel, key="TORN")
+        self.assertEqual(first[0], 201)
+        srv.kill()
+        files = [os.path.join(self.d, f) for f in os.listdir(self.d) if os.path.isfile(os.path.join(self.d, f))]
+        files = [f for f in files if os.path.getsize(f) > 0]
+        self.assertTrue(files, "no state files written to DATA_DIR")
+        named = [f for f in files if any(k in os.path.basename(f).lower() for k in ("journal", "log", "wal", "jsonl"))]
+        for f in (named or files):
+            with open(f, "ab") as fh:           # a crash mid-write leaves a partial last record
+                fh.write(b'{"op": "release", "package": "lib')
+        srv = self.boot()
+        self.assertEqual(srv.get("/summary", OPS)[1]["day"], 4)
+        self.assertEqual(srv.request("POST", "/releases", FEED, rel, key="TORN"), first)
+        self.assertEqual(self.code(srv.post("/releases", FEED, rel)), "already_released")
+        self.assertEqual(srv.post("/releases", FEED, {"package": "libq", "version": "1.0.0", "day": 5})[0], 201)
+        srv.kill()
+        srv = self.boot()                       # the torn tail did not corrupt later appends
+        self.assertEqual(self.code(srv.post("/releases", FEED, {"package": "libq", "version": "1.0.0", "day": 5})), "already_released")
 
     def test_R9_survives_restart_after_reset_only(self):
         srv = self.boot()
