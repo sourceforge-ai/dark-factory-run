@@ -581,7 +581,7 @@ class Persistence(unittest.TestCase):
         dep = srv.get("/deployments/d1", OPS)[1]["deployment"]
         self.assertEqual((dep["criticality"], dep["last_scan_day"]), (5, 3))
         self.assertEqual(srv.post("/releases", FEED, rel)[0], 401)                       # old feed token gone
-        self.assertEqual(self.code(srv.post("/releases", "feed-new", rel)), "already_released")
+        self.assertEqual(self.code(srv.post("/releases", "feed-new", dict(rel, day=4))), "already_released")
         self.assertEqual(self.code(srv.request("POST", "/releases", "feed-new", dict(rel, version="9.0.0"), key="R1")), "idempotency_key_reuse")
         self.assertEqual(srv.request("POST", "/plans", OPS, {"day": 4, "slots": 5}, key="PL"), plan)
         self.assertEqual(srv.request("POST", "/advisories", "feed-new", adv, key="A1k"), advr)
