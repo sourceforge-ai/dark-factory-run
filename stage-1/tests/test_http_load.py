@@ -48,7 +48,8 @@ class Load(unittest.TestCase):
 
         def post(path, tok, body):
             n[0] += 1
-            return lambda: srv.request("POST", path, tok, body, key="load-%d" % n[0], timeout=30)
+            key = "load-%d" % n[0]
+            return lambda: srv.request("POST", path, tok, body, key=key, timeout=30)
         for p in PKGS:
             for v in VERSIONS:
                 calls.append(post("/releases", FEED, {"package": p, "version": v, "day": 0}))
