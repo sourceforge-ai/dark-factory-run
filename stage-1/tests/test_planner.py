@@ -265,6 +265,31 @@ class Hand(Checks):
         got = self.check(0, 2, d, ex, r, a, self.run_plan(0, 2, d, ex, r, a))
         self.assertEqual(len(got), 2)
 
+    def test_R25_exploited_after_fix_by_day_still_multiplies_both(self):
+        # X: crit 1 x sev 20, flagged exploited on day 30 after its fix_by day 10 -> 20 x 10 x 5 = 1000 on day 40
+        # Y: crit 5 x sev 100 = 500, not overdue.  One slot: X must win.
+        d = {"dx": dep(1, range(7), {"libz": "1.0.0"}), "dy": dep(5, range(7), {"libq": "1.0.0"})}
+        a = {"AX": adv("libz", [rng(None, "2.0.0")], severity=20, exploited_day=30),
+             "AY": adv("libq", [rng(None, "2.0.0")], severity=100)}
+        r = {"libz": ["1.0.0", "2.0.0"], "libq": ["1.0.0", "2.0.0"]}
+        ex = build_exposures(d, a, 40)
+        for e in ex:
+            e["fix_by"] = 10 if e["advisory_id"] == "AX" else 400
+            e["overdue"] = 40 > e["fix_by"]
+            e["exploited"] = a[e["advisory_id"]]["exploited_day"] is not None
+        got = self.check(40, 1, d, ex, r, a, self.run_plan(40, 1, d, ex, r, a))
+        self.assertEqual([u["deployment_id"] for u in got], ["dx"])
+
+    def test_R25_exploited_day_in_the_future_does_not_multiply(self):
+        # X would weigh 20 x 10 = 200 only if exploited by the plan day; flagged on day 50 it is just 20 (< Y's 100)
+        d = {"dx": dep(1, range(7), {"libz": "1.0.0"}), "dy": dep(1, range(7), {"libq": "1.0.0"})}
+        a = {"AX": adv("libz", [rng(None, "2.0.0")], severity=20, exploited_day=50),
+             "AY": adv("libq", [rng(None, "2.0.0")], severity=100)}
+        r = {"libz": ["1.0.0", "2.0.0"], "libq": ["1.0.0", "2.0.0"]}
+        ex = build_exposures(d, a, 40, opened=30)
+        got = self.check(40, 1, d, ex, r, a, self.run_plan(40, 1, d, ex, r, a))
+        self.assertEqual([u["deployment_id"] for u in got], ["dy"])
+
     def test_R4_perf_large_world(self):
         rnd = random.Random(7)
         pkgs = ["p%02d" % i for i in range(100)]
