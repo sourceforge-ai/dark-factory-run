@@ -5,9 +5,8 @@ Status: waiting for the builder's revision. No suite run by me yet.
 Tests-first: 4ef2af0, bafafcb and 9f00b09 were all pushed while origin/implementer was still at ec8ad17 (configuration only).
 
 Gaps G1-G4 raised on 4ef2af0 were covered by bafafcb and 9f00b09. T1 (single-space key) and T2 (path 404, D6 kept) fixed in 1299f92.
-OPEN, found in 1299f92 (reported to test-writer, lead, implementer):
-- T4 1299f92 deleted 10 R27 tests by accident (replay, refusal replay x2, reuse, before stale, 422 with reused key, auth before replay, stale stored, token refusals, token success). They must be back before W1 is accepted: restore from 9f00b09.
-- T5 torn journal test cannot pass: the first loop pass releases at day 5, the second still expects summary day 4.
+T4 (ten R27 tests deleted in 1299f92) and T5 (torn journal test) fixed in 353b8ed; diff against 9f00b09 read, 68 tests, only intended changes.
+Review W1 against 353b8ed or later, not 1299f92 or cc5cb35.
 
 To probe by hand at review: D4', D6, D7; 50 concurrent mutations under 1 s each; kill -9 during writes.
 
@@ -23,5 +22,7 @@ Tests-first: 5de9b3d pushed while origin/planner held only notes (3fccec4).
 - Checked and dropped: the metric ignores exposures an upgrade newly opens. A one-day optimal planner that counts them was rejected in 0 of 300 worlds, so this is not a problem in practice.
 To probe at review: quarter loss against section 14 on fresh seeds; /plans through HTTP under 1 s at full volume; same output under different PYTHONHASHSEED.
 
-## W4
-Tests at 7712078 (test_http_domain.py), not reviewed yet.
+## W4 (builder: teddy23ai/implementer, tests: test-writer 7712078, file unchanged at 353b8ed)
+Read all of test_http_domain.py; functional coverage of R16-R25, R31, R32 is good.
+- T7 OPEN, blocks W4: no test of R9 at full volume over HTTP (20 teams, 300 deployments, 100 packages, 3,000 releases, 600 advisories, 30 packages each): 1 s per request, 10 s import, 60 s restart. Asked test-writer.
+To probe by hand: day rises after a 200 from each mutating endpoint, /tokens included; unknown deployment_id together with a bad limit on GET /exposures (order not stated by the spec).
