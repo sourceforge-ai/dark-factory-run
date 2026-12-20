@@ -24,5 +24,5 @@ To probe at review: quarter loss against section 14 on fresh seeds; /plans throu
 
 ## W4 (builder: teddy23ai/implementer, tests: test-writer 7712078, file unchanged at 353b8ed)
 Read all of test_http_domain.py; functional coverage of R16-R25, R31, R32 is good.
-- T7 OPEN, blocks W4: no test of R9 at full volume over HTTP (20 teams, 300 deployments, 100 packages, 3,000 releases, 600 advisories, 30 packages each): 1 s per request, 10 s import, 60 s restart. Asked test-writer.
+- T7 (R9 time limits at full volume) covered in 12b054c, tests/test_http_load.py, 4 tests. Read and agreed, not run. Run it alone, it is timing-sensitive. /plans is timed on its own but is not in the 50 concurrent requests: probe that by hand.
 To probe by hand: day rises after a 200 from each mutating endpoint, /tokens included; unknown deployment_id together with a bad limit on GET /exposures (order not stated by the spec).
