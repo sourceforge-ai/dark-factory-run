@@ -11,7 +11,12 @@
 - `flag_exploited(adv_id, day)`; `change(dep_id, day, criticality=None, windows=None)` (never moves fix_by; weights use criticality in effect on day d).
 - `open_exposures(day)` -> section-9 dicts sorted by (deployment_id, advisory_id), overdue = day > fix_by; `summary(day)` -> {day, open_exposures, overdue, exploited_open, risk}.
 - Planner views: `planner_deployments()` {id:{criticality,windows,packages:{pkg:ver}}}, `planner_releases()` {pkg:[versions sorted numerically]}, `planner_advisories()` {id:{package,ranges,severity,exploited_day}}.
-Tests: tests/test_versions.py, tests/test_exposure.py (stubs raise NotImplementedError).
+- `exposures(day, dep_ids=None, after=("", ""))` yields the same rows lazily and in order, for `GET /exposures`: take `limit + 1` to learn `has_more`.
+- The engine trusts its callers: the HTTP layer validates and checks existence, duplicates and unknown releases first.
+
+State: `deployments` {id: {team_id, criticality: [[from day, value], ...], windows, packages, last_scan_day}}, `releases` {package: {version: day}}, `advisories` {id: the section 7 record}, `exposures` {deployment id: {advisory id: {opened_day, fix_by}}} (open ones only). The index of advisories by package is rebuilt by `Engine(state)` and is not part of the state.
+
+Tests: tests/test_versions.py, tests/test_exposure.py.
 
 ## W3 planner
 `app/planner.py`: `plan(day, slots, deployments, exposures, releases, advisories) -> [{"deployment_id","package","version"}]`, pure.
