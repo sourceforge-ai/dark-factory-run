@@ -1,23 +1,17 @@
 """The request pipeline (spec section 4 order), journaling and replay. No HTTP in here."""
 import hashlib
-import importlib
-import importlib.util
 import json
 import os
 import re
 import sys
 from urllib.parse import parse_qs, unquote
 
-from app import handlers, store
+from app import handlers, routes, store
 from app.core import ApiError, Ctx, invalid, not_found
 from app.journal import Journal
 from app.validate import valid_key
 
-DOMAIN_ROUTES = []                       # domain routes (W4) live in app/routes.py, when present
-if importlib.util.find_spec("app.routes") is not None:
-    DOMAIN_ROUTES = list(importlib.import_module("app.routes").ROUTES)
-
-ROUTES = handlers.ROUTES + DOMAIN_ROUTES
+ROUTES = handlers.ROUTES + routes.ROUTES
 
 
 def _canon(obj):
@@ -39,9 +33,10 @@ class Service:
         if k == "import":
             return isinstance(rec.get("doc"), dict)
         if k == "req":
-            return ("s" in rec and "r" in rec and isinstance(rec.get("m"), str) and isinstance(rec.get("t"), str)
+            return (isinstance(rec.get("m"), str) and isinstance(rec.get("t"), str)
                     and isinstance(rec.get("b"), str) and isinstance(rec.get("a"), (str, type(None)))
-                    and isinstance(rec.get("i"), (str, type(None))))
+                    and isinstance(rec.get("i"), (str, type(None)))
+                    and isinstance(rec.get("r"), (dict, type(None))))
         return False
 
     def _replay(self):
@@ -53,23 +48,23 @@ class Service:
                 elif k == "import":
                     self.state = store.state_from_doc(rec["doc"])
                 else:
-                    self.handle(rec["m"], rec["t"], rec["a"], rec["i"], rec["b"].encode("utf-8"),
-                                replay=(rec["s"], rec["r"]))
+                    self.handle(rec["m"], rec["t"], rec["a"], rec["i"], rec["b"].encode("utf-8"), replay=True,
+                                recorded=rec.get("r"))
             except ApiError as e:   # cannot happen for records this service wrote
                 sys.stderr.write("journal record rejected on replay: %s\n" % e.message)
 
     # -- one request --------------------------------------------------------------------
-    def handle(self, method, target, auth, key, raw, replay=False):
+    def handle(self, method, target, auth, key, raw, replay=False, recorded=None):
         """Returns (status, payload) where payload is a JSON-serialisable object or None.
         The caller holds the service lock."""
         try:
-            return self._handle(method, target, auth, key, raw, replay)
+            return self._handle(method, target, auth, key, raw, replay, recorded)
         except ApiError as e:
             return e.status, {"error": {"code": e.code, "message": e.message}}
         except RecursionError:
             return 422, {"error": {"code": "validation_failed", "message": "nested too deeply"}}
 
-    def _handle(self, method, target, auth, key, raw, replay):
+    def _handle(self, method, target, auth, key, raw, replay, recorded):
         path, _, qs = target.partition("?")
         if path.startswith("/_test/"):
             return self._test(method, path, raw)
@@ -91,7 +86,7 @@ class Service:
             identity = st["tokens"].get(auth[7:])
         if identity is None:
             raise ApiError(401, "unauthenticated", "missing or unknown token")
-        ctx = Ctx(st, params, parse_qs(qs, keep_blank_values=True), identity)
+        ctx = Ctx(st, params, parse_qs(qs, keep_blank_values=True), identity, recorded)
         if ctx.role not in route.roles:
             raise ApiError(403, "forbidden", "this caller may not make this request")
         # 3. ids in the path
@@ -120,28 +115,21 @@ class Service:
                 raise ApiError(409, "idempotency_key_reuse", "that key was used for another request")
             return rec["status"], rec["resp"]
         # 6. stale_time  7. state errors; the answer from here on is stored
-        if replay:      # restart: the journal holds the response; do not recompute it
-            status, payload = replay
-            if status in (200, 201):
-                if route.restore:
-                    route.restore(ctx, data, status, payload)
-                else:
-                    route.execute(ctx, data)
-                if data["day"] > st["highest_day"]:
-                    st["highest_day"] = data["day"]
-        else:
-            try:
-                if data["day"] < st["highest_day"]:
-                    raise ApiError(409, "stale_time", "day is lower than the highest accepted day")
-                status, payload = route.execute(ctx, data)
-                if status in (200, 201) and data["day"] > st["highest_day"]:
-                    st["highest_day"] = data["day"]
-            except ApiError as e:
-                status, payload = e.status, {"error": {"code": e.code, "message": e.message}}
+        try:
+            if data["day"] < st["highest_day"]:
+                raise ApiError(409, "stale_time", "day is lower than the highest accepted day")
+            status, payload = route.execute(ctx, data)
+            if status in (200, 201) and data["day"] > st["highest_day"]:
+                st["highest_day"] = data["day"]
+        except ApiError as e:
+            status, payload = e.status, {"error": {"code": e.code, "message": e.message}}
         scope[key] = {"fp": fp, "status": status, "resp": payload}
         if not replay:
-            self._journal({"k": "req", "m": method, "t": target, "a": auth, "i": key,
-                           "b": raw.decode("utf-8"), "s": status, "r": payload})
+            record = {"k": "req", "m": method, "t": target, "a": auth, "i": key,
+                      "b": raw.decode("utf-8")}
+            if route.recorded and status == 201:
+                record["r"] = payload
+            self._journal(record)
         return status, payload
 
     def _journal(self, rec, replace=False):

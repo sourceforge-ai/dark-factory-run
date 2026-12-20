@@ -5,28 +5,29 @@ State layout (everything the service knows; export/import is this dict):
   ever            {token: true}          every token any caller has ever held
   identity_token  {identity: token}      the current token of each caller
   teams           {team_id: true}
-  deployments     {deployment_id: {"team_id","criticality","windows"}}  (domain code may add fields)
   highest_day     int                    highest day accepted with a 200/201
-  releases        {package: {version: day}}
   idem            {identity: {key: {"fp","status","resp"}}}              completed responses (section 12)
-  domain          {}                     free for the domain wiring (advisories, scans, plans, ...)
+  plans           {day as text: plan}    as section 10 shows them
+  deployments, releases, advisories, exposures    what app.exposure.Engine keeps; this dict is
+                                         its state, so Engine(state) works on the live service
 """
 import copy
 import hashlib
 import json
 
-from app.core import invalid
-from app.validate import fields, is_id, is_int, need
+from app.exposure import Engine
+from app.validate import fields, is_criticality, is_id, is_int, is_windows, need
 
 FORMAT = "exposure-state"
 VERSION = 1
 KEYS = ("tokens", "ever", "identity_token", "teams", "deployments", "highest_day",
-        "releases", "idem", "domain")
+        "releases", "advisories", "exposures", "plans", "idem")
 
 
 def empty_state():
     return {"tokens": {}, "ever": {}, "identity_token": {}, "teams": {}, "deployments": {},
-            "highest_day": 0, "releases": {}, "idem": {}, "domain": {}}
+            "highest_day": 0, "releases": {}, "advisories": {}, "exposures": {}, "plans": {},
+            "idem": {}}
 
 
 def state_from_world(world):
@@ -55,12 +56,9 @@ def state_from_world(world):
         need(is_id(d["deployment_id"]), "bad deployment_id")
         need(d["deployment_id"] not in st["deployments"], "duplicate deployment_id")
         need(d["team_id"] in st["teams"] if isinstance(d["team_id"], str) else False, "unknown team")
-        need(is_int(d["criticality"]) and 1 <= d["criticality"] <= 5, "bad criticality")
-        w = d["windows"]
-        need(isinstance(w, list) and w and all(is_int(x) and 0 <= x <= 6 for x in w)
-             and len(set(w)) == len(w), "bad windows")
-        st["deployments"][d["deployment_id"]] = {"team_id": d["team_id"],
-                                                 "criticality": d["criticality"], "windows": list(w)}
+        need(is_criticality(d["criticality"]), "bad criticality")
+        need(is_windows(d["windows"]), "bad windows")
+        Engine(st).add_deployment(d["deployment_id"], d["team_id"], d["criticality"], d["windows"])
     return st
 
 

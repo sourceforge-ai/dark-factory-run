@@ -53,3 +53,12 @@ D4' (replaces D4) Idempotency-Key: 1..200 chars of printable ASCII 0x20-0x7E (sp
 D6 Responses produced before the key check (401,403,path 404,body 422, key 422) are NOT stored; the key stays unused (same key with a corrected body succeeds). Responses produced after (409 idempotency_key_reuse excepted, stale_time 409, state errors 404/409, 201/200) are stored and replayed.
 D7 Journal file is $DATA_DIR/journal.log, one JSON object per line; a torn/garbage last line is ignored on start.
 New tests required (test-writer): stale_time refusal stored -> same key different body = 409 idempotency_key_reuse; /tokens refusals (404 unknown team, 409 token_taken) replay; torn journal tail; body-422 does not consume key; key with space accepted.
+
+## Work-item status (update)
+| ID | Builder | Tests | Status | Revision |
+|----|---------|-------|--------|----------|
+| W1 | verifier (reassigned from implementer) | test-writer 353b8ed | built, awaiting review | verifier 63add79 |
+| W2 | planner (reassigned from implementer-2) | test-writer abf1f51 | built, awaiting review | planner 3d2a70b |
+| W3 | planner | test-writer dbdd679 | built, awaiting review | planner 3d2a70b |
+| W4 | planner | test-writer 7712078 + load 12b054c | building | - |
+Note: teddy23ai seats (implementer, implementer-2) pushed nothing in >40 min; items reassigned.

@@ -26,8 +26,8 @@ class Handler(BaseHTTPRequestHandler):
             n = -1
         if n < 0 or n > MAX_BODY:
             self.close_connection = True
-            return self._send(422 if n < 0 else 413,
-                              {"error": {"code": "validation_failed", "message": "bad body length"}})
+            payload = {"error": {"code": "validation_failed", "message": "bad body length"}}
+            return self._send(422 if n < 0 else 413, payload, self._encode(payload))
         if n:
             raw = self.rfile.read(n)
         try:
@@ -35,7 +35,7 @@ class Handler(BaseHTTPRequestHandler):
                 status, payload = self.service.handle(
                     self.command, self.path, self.headers.get("Authorization"),
                     self.headers.get("Idempotency-Key"), raw)
-                body = self._encode(payload)       # serialise while the state cannot change
+                body = self._encode(payload)     # under the lock: an export is the live state
         except Exception as e:  # noqa: BLE001 - never leak a traceback to the caller
             sys.stderr.write("internal error: %r\n" % (e,))
             status, payload = 500, {"error": {"code": "internal_error", "message": "internal error"}}
@@ -46,9 +46,7 @@ class Handler(BaseHTTPRequestHandler):
     def _encode(payload):
         return b"" if payload is None else json.dumps(payload, separators=(",", ":")).encode("utf-8")
 
-    def _send(self, status, payload, body=None):
-        if body is None:
-            body = self._encode(payload)
+    def _send(self, status, payload, body):
         self.send_response(status)
         if payload is not None:
             self.send_header("Content-Type", "application/json")
