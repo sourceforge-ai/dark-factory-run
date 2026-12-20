@@ -4,7 +4,7 @@ import json
 import os
 import re
 import sys
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 
 from app import handlers, routes, store
 from app.core import ApiError, Ctx, invalid, not_found
@@ -61,6 +61,8 @@ class Service:
             return self._handle(method, target, auth, key, raw, replay, recorded)
         except ApiError as e:
             return e.status, {"error": {"code": e.code, "message": e.message}}
+        except RecursionError:
+            return 422, {"error": {"code": "validation_failed", "message": "nested too deeply"}}
 
     def _handle(self, method, target, auth, key, raw, replay, recorded):
         path, _, qs = target.partition("?")
@@ -73,7 +75,7 @@ class Service:
             if r.method == method:
                 m = r.regex.match(path)
                 if m:
-                    route, params = r, m.groupdict()
+                    route, params = r, {k: unquote(v) for k, v in m.groupdict().items()}
                     break
         if route is None:
             raise not_found("no such endpoint")

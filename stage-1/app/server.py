@@ -27,7 +27,7 @@ class Handler(BaseHTTPRequestHandler):
         if n < 0 or n > MAX_BODY:
             self.close_connection = True
             payload = {"error": {"code": "validation_failed", "message": "bad body length"}}
-            return self._send(413, payload, self._encode(payload))
+            return self._send(422 if n < 0 else 413, payload, self._encode(payload))
         if n:
             raw = self.rfile.read(n)
         try:
