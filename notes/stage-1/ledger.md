@@ -42,3 +42,10 @@ R32 Release of a newer version does not open exposures by itself (only scans/adv
 | W2 | implementer-2 | implementer | R2,R5,R7,R8,R17-R19,R22,R25,R31,R32 pure domain (versions, ranges, exposure engine, weights, summary) | stage-1/app/versions.py, exposure.py | - | tests pending | - |
 | W3 | planner | implementer-2 | R3,R4,R24,R26 planner.py pure function | stage-1/app/planner.py | W2 interfaces | tests pending | - |
 | W4 | implementer | test-writer | R16-R24 HTTP wiring of domain+planner | stage-1/app/routes.py | W1,W2,W3 | blocked | - |
+
+## Decisions
+D1 /tokens body: {token, day} + exactly one of {role: feed|scanner} or {team_id}; (from harness sample). Response {"token":{role|team_id, day}}.
+D2 Unknown query params on GET /exposures -> 422.
+D3 Version change with advisory still matching = same exposure (opened_day, fix_by kept; version updated).
+D4 Idempotency-Key: printable ASCII 0x21-0x7E, 1..200.
+D5 W4 test+W1 tests both by test-writer; Dockerfile/RUN.md owned by verifier.
