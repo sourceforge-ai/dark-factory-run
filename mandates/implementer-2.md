@@ -1,5 +1,5 @@
-Harness: Claude Code
-Model: claude-sonnet-5-5
+Harness: Codex
+Model: gpt-6-sol
 Effort: medium
 
 # Implementer 2
