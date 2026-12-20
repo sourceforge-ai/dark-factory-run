@@ -542,6 +542,84 @@ class Transfer(ServerCase):
         self.assertEqual(self.snapshot(), before)
 
 
+class Hardening(ServerCase):
+    def test_R28_altered_exports_are_foreign_422_and_change_nothing(self):
+        import random
+        self.seed()
+        self.post("/deployments/d1/changes", OPS, {"day": 1, "criticality": 5})
+        st, doc = self.srv.request("GET", "/_test/export", timeout=10)
+        self.assertEqual(st, 200)
+        before = (self.get("/deployments/d1", OPS), self.get("/exposures", OPS), self.get("/summary", OPS))
+
+        def paths(node, path=()):
+            yield path
+            if isinstance(node, dict):
+                for k, v in node.items():
+                    yield from paths(v, path + (k,))
+            elif isinstance(node, list):
+                for i, v in enumerate(node):
+                    yield from paths(v, path + (i,))
+
+        def at(root, path):
+            for k in path:
+                root = root[k]
+            return root
+        all_paths = [q for q in paths(doc) if q]
+        removable = [q for q in all_paths if isinstance(at(doc, q[:-1]), dict)]
+        numbers = [q for q in all_paths if isinstance(at(doc, q), int) and not isinstance(at(doc, q), bool)]
+        strings = [q for q in all_paths if isinstance(at(doc, q), str)]
+        self.assertTrue(removable and numbers and strings)
+        rnd = random.Random(3)
+        mutations = []
+        team_paths = [q for q in removable if q[-1] == "team_id"]
+        for q in team_paths[:2]:
+            mutations.append(("drop team_id", q, "del"))
+        for q in rnd.sample(removable, min(10, len(removable))):
+            mutations.append(("drop key", q, "del"))
+        for q in rnd.sample(numbers, min(8, len(numbers))):
+            mutations.append(("bump number", q, "num"))
+        for q in rnd.sample(strings, min(8, len(strings))):
+            mutations.append(("alter string", q, "str"))
+        for what, q, kind in mutations:
+            m = json.loads(json.dumps(doc))
+            parent = at(m, q[:-1])
+            if kind == "del":
+                del parent[q[-1]]
+            elif kind == "num":
+                parent[q[-1]] += 1
+            else:
+                parent[q[-1]] = parent[q[-1]] + "x"
+            with self.subTest(what=what, path=q):
+                self.assertErr(self.srv.request("POST", "/_test/import", body=m, timeout=10), 422, "validation_failed")
+        self.assertEqual((self.get("/deployments/d1", OPS), self.get("/exposures", OPS), self.get("/summary", OPS)), before)
+
+    def test_R11_deeply_nested_bodies_are_422_not_500(self):
+        n = 5000
+        for raw in (b"[" * n + b"]" * n, b'{"a":' * n + b"1" + b"}" * n, b"[" * n):
+            with self.subTest(prefix=raw[:6], n=len(raw)):
+                self.assertErr(self.srv.request("POST", "/releases", FEED, raw=raw, key="deep"), 422, "validation_failed")
+                self.assertErr(self.srv.request("POST", "/_test/reset", raw=raw, timeout=10), 422, "validation_failed")
+                self.assertErr(self.srv.request("POST", "/_test/import", raw=raw, timeout=10), 422, "validation_failed")
+        self.assertEqual(self.get("/deployments/d1", OPS)[0], 200)        # still serving and state intact
+
+    def test_R14_path_ids_are_percent_decoded(self):
+        w = json.loads(json.dumps(WORLD))
+        w["deployments"].append({"deployment_id": "a:b", "team_id": "t1", "criticality": 1, "windows": [0]})
+        self.srv.reset(w)
+        for path in ("/deployments/a:b", "/deployments/a%3Ab", "/deployments/a%3ab"):
+            with self.subTest(path=path):
+                st, body = self.get(path, OPS)
+                self.assertEqual(st, 200, body)
+                self.assertEqual(body["deployment"]["deployment_id"], "a:b")
+                self.assertEqual(self.get(path, T1)[0], 200)
+        self.assertEqual(self.advisory(aid="A:1")[0], 201)
+        self.assertEqual(self.get("/advisories/A%3A1", OPS)[1]["advisory"]["advisory_id"], "A:1")
+        self.assertEqual(self.post("/advisories/A%3A1/exploited", FEED, {"day": 1})[0], 200)
+        self.assertEqual(self.get("/exposures?deployment_id=a%3Ab", OPS)[0], 200)
+        self.assertErr(self.get("/deployments/a%2Fb", OPS), 404, "not_found")
+        self.assertErr(self.get("/deployments/nope%3A", OPS), 404, "not_found")
+
+
 class Persistence(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp(prefix="exposure-persist-")
