@@ -11,7 +11,12 @@
 - `flag_exploited(adv_id, day)`; `change(dep_id, day, criticality=None, windows=None)` (never moves fix_by; weights use criticality in effect on day d).
 - `open_exposures(day)` -> section-9 dicts sorted by (deployment_id, advisory_id), overdue = day > fix_by; `summary(day)` -> {day, open_exposures, overdue, exploited_open, risk}.
 - Planner views: `planner_deployments()` {id:{criticality,windows,packages:{pkg:ver}}}, `planner_releases()` {pkg:[versions sorted numerically]}, `planner_advisories()` {id:{package,ranges,severity,exploited_day}}.
-Tests: tests/test_versions.py, tests/test_exposure.py (stubs raise NotImplementedError).
+- `exposures(day, dep_ids=None, after=("", ""))` yields the same rows lazily and in order, for `GET /exposures`: take `limit + 1` to learn `has_more`.
+- The engine trusts its callers: the HTTP layer validates and checks existence, duplicates and unknown releases first.
+
+State: `deployments` {id: {team_id, criticality: [[from day, value], ...], windows, packages, last_scan_day}}, `releases` {package: {version: day}}, `advisories` {id: the section 7 record}, `exposures` {deployment id: {advisory id: {opened_day, fix_by}}} (open ones only). The index of advisories by package is rebuilt by `Engine(state)` and is not part of the state.
+
+Tests: tests/test_versions.py, tests/test_exposure.py.
 
 ## W3 planner
 `app/planner.py`: `plan(day, slots, deployments, exposures, releases, advisories) -> [{"deployment_id","package","version"}]`, pure.
@@ -26,3 +31,18 @@ Files: `app/server.py` (ThreadingHTTPServer on 0.0.0.0:$PORT, HTTP/1.1 keep-aliv
 - **Journal** `$DATA_DIR/journal.log` (D7): one JSON object per line. `req` records hold the raw request (method, target, Authorization, key, body) and are *replayed through the same pipeline* on start; `reset`/`import` atomically replace the whole file with one record (tmp + fsync + rename). The line is `write`n then `fsync`ed before the response is sent. On start the file is read up to the first line that lacks a newline, is not JSON, or is not a known record; the rest is truncated, so a torn tail never poisons later appends. If the journal cannot be written the process exits (70) rather than answer.
 - **Export** = `{"format":"exposure-state","version":1,"state":<state>}`; import validates the shape and replaces the state.
 - `DATA_DIR` defaults to `/data` (falls back to `./data` if unwritable). Standard library only.
+### How the planner decides
+Each exposed (deployment, package) gets the version that leaves the least weight open, counting exposures that version would itself open; on a tie, the newest. Those upgrades are then assigned to the slots of the next 10 days, respecting windows, to remove the most weight; the plan is what falls on today, topped up by weight so rule 4 holds.
+
+Slots are the scarce resource: this lets a deployment that patches daily wait for one that patches weekly, and puts an exposure about to go overdue first. Future days are assumed to have today's slots.
+
+- Bound: at most 800 upgrades enter the assignment; the rest are ranked by weight alone.
+- Output is deterministic: integer arithmetic, ties broken by deployment id, then package.
+- `PLAN_STRATEGY=starting` in the environment selects the section 14 policy, the reference for measurements. Default: `schedule`.
+- Measured over 5 fresh simulated quarters: loss 52.0% to 63.9% below section 14, mean 56.4%. A plan at section 2's maximum (300 deployments x 30 packages, about 19,000 exposures) takes about 200 ms, 383 ms at worst. Details: `notes/stage-1/W3.md`.
+
+### W1 additions after review (R28, R11, R9, R14)
+- Export carries a `checksum` (sha256 of the canonical state); an import whose checksum does not match is 422 and changes nothing.
+- RecursionError anywhere in a request (deeply nested JSON) -> 422 validation_failed. A bad Content-Length is 422.
+- Path ids are percent-decoded after matching (`a%3Ab` == `a:b`).
+- Journal `req` records also hold the response (`s` status, `r` payload). On restart a 200/201 request is NOT recomputed: if its `Route` has `restore(ctx, data, status, payload)` that applies the effect from the stored response (e.g. store the plan), otherwise `execute` is run again. Stale/idempotency checks are skipped on replay; the response comes from the journal. Routes whose execute is expensive (plans) MUST define `restore`.
