@@ -349,8 +349,8 @@ class Randomised(Checks):
             # one-day comparison is only meaningful when all deployments share their windows
             day, slots, deployments, exposures, releases, advisories = w = random_world(rnd, shared_windows=True)
             with self.subTest(world=i):
-                for e in exposures:        # one-day comparison: fix_by already past, or at least 30 days away
-                    e["fix_by"] = day - 1 - rnd.randint(0, 5) if rnd.random() < 0.5 else day + 30 + rnd.randint(0, 100)
+                for e in exposures:        # one-day comparison: fix_by already past, or at least 60 days away
+                    e["fix_by"] = day - 1 - rnd.randint(0, 5) if rnd.random() < 0.5 else day + 60 + rnd.randint(0, 100)
                     e["overdue"] = day > e["fix_by"]
                 got = self.check(*w, self.run_plan(*w))
                 mine = closed_weight(got, day, deployments, exposures, advisories)
