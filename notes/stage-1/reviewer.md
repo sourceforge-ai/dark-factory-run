@@ -1,6 +1,6 @@
 # Reviewer notes, stage 1
 
-## W1 (builder: teddy23ai/implementer, tests: shateelion/test-writer)
+## W1 (builder: shateelion/verifier since the lead's reassignment, was teddy23ai/implementer, tests: shateelion/test-writer)
 Status: waiting for the builder's revision. No suite run by me yet.
 Tests-first: 4ef2af0, bafafcb and 9f00b09 were all pushed while origin/implementer was still at ec8ad17 (configuration only).
 
@@ -10,17 +10,20 @@ Review W1 against 353b8ed or later, not 1299f92 or cc5cb35.
 
 To probe by hand at review: D4', D6, D7; 50 concurrent mutations under 1 s each; kill -9 during writes.
 
-## W2 (builder: teddy23ai/implementer-2, tests: test-writer abf1f51)
+## W2 (builder: oladelebidemiweb/planner since the lead's reassignment, was teddy23ai/implementer-2, tests: test-writer abf1f51)
 Tests-first: abf1f51 pushed while origin/implementer-2 was still at 2e1d1b0 (configuration only).
 Read all 37 tests; no blocking gap. To probe by hand at review:
 - two changes to one deployment on the same day (latest wins); caller mutating lists it passed in;
 - time for publish_advisory, open_exposures and summary at 300 deployments x 30 packages x 600 advisories (R9, 1 s).
 
-## W3 (builder: oladelebidemiweb/planner, tests: test-writer 5de9b3d)
-Tests-first: 5de9b3d pushed while origin/planner held only notes (3fccec4).
-- T6 test_R26_never_worse_than_starting_policy...: compares one day's closed weight on shared windows. Planner's W3.md measured its scheduler closing less today in 202 of 500 worlds with weekly windows when fix-by days pass soon, so the test would reject the better design. Fixed in cc5cb35 (fix-by past or 30+ days away; the planner measured 60+).
-- Checked and dropped: the metric ignores exposures an upgrade newly opens. A one-day optimal planner that counts them was rejected in 0 of 300 worlds, so this is not a problem in practice.
-To probe at review: quarter loss against section 14 on fresh seeds; /plans through HTTP under 1 s at full volume; same output under different PYTHONHASHSEED.
+## W3: ACCEPTED and merged (builder: oladelebidemiweb/planner daa46ad, tests: test-writer cc5cb35 + dbdd679)
+Tests-first: 5de9b3d and cc5cb35 by test-writer, before the builder's first code commit 0769e05. Builder edited no tests.
+- Suite: 20 of 20 at dbdd679, again on main.
+- Own checker from spec.md: 3,000 random worlds, 0 rule breaks, inputs unchanged, same digest under two hash seeds; PLAN_STRATEGY=starting equals my own section 14 policy in all of them.
+- Time, function alone, 300 deployments x 30 packages x 600 advisories, 47,000 exposures: median 281-362 ms, worst 542 ms.
+- Own simulator, 8 pairs of 90-day quarters (2-8 or 30-60 slots; weekly, daily, mixed windows): loss 17.2% to 44.1% below section 14, never above. The planner's 52-64% comes from its own simulator; not reproduced here.
+Carry to W4: /plans over HTTP must stay under 1 s with the worst 542 ms inside the global lock, also among 50 concurrent requests.
+Main after the merge: W1, W2 and W4 tests fail because app/server.py, versions.py and exposure.py are still stubs.
 
 ## W4 (builder: teddy23ai/implementer, tests: test-writer 7712078, file unchanged at 353b8ed)
 Read all of test_http_domain.py; functional coverage of R16-R25, R31, R32 is good.
