@@ -12,6 +12,8 @@ State layout (everything the service knows; export/import is this dict):
   domain          {}                     free for the domain wiring (advisories, scans, plans, ...)
 """
 import copy
+import hashlib
+import json
 
 from app.core import invalid
 from app.validate import fields, is_id, is_int, need
@@ -62,16 +64,22 @@ def state_from_world(world):
     return st
 
 
+def checksum(state):
+    blob = json.dumps(state, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(blob.encode("ascii")).hexdigest()
+
+
 def export_doc(state):
-    return {"format": FORMAT, "version": VERSION, "state": state}
+    return {"format": FORMAT, "version": VERSION, "state": state, "checksum": checksum(state)}
 
 
 def state_from_doc(doc):
     """Validate a document produced by export_doc. Raises ApiError(422)."""
-    fields(doc, ("format", "version", "state"))
+    fields(doc, ("format", "version", "state", "checksum"))
     need(doc["format"] == FORMAT and doc["version"] == VERSION, "not an export of this service")
     s = doc["state"]
     need(isinstance(s, dict) and set(s) == set(KEYS), "bad state")
+    need(doc["checksum"] == checksum(s), "the document was altered")
     for k in KEYS:
         if k == "highest_day":
             need(is_int(s[k]) and s[k] >= 0, "bad highest_day")

@@ -29,9 +29,12 @@ class Route:
     execute execute(ctx, data) -> (status, payload). Raise ApiError for state errors *before*
             changing anything. Mutate ctx.state directly; it is journaled by replaying the request.
             Must be deterministic: depend only on ctx.state, ctx.params, ctx.identity and data.
+    restore optional restore(ctx, data, status, payload): on journal replay (restart) a 200/201
+            request is not re-executed; this applies its effect from the journaled response
+            (e.g. record a plan without recomputing it). Without it, execute is run again.
     """
 
-    def __init__(self, method, pattern, roles, execute, validate=None, check=None, keyed=False):
+    def __init__(self, method, pattern, roles, execute, validate=None, check=None, keyed=False, restore=None):
         self.method = method
         self.regex = re.compile(pattern + r"\Z")
         self.roles = set(roles)
@@ -39,6 +42,7 @@ class Route:
         self.validate = validate
         self.check = check
         self.keyed = keyed
+        self.restore = restore
 
 
 class Ctx:
