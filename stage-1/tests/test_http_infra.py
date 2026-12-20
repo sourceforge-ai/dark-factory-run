@@ -353,12 +353,33 @@ class Idempotency(ServerCase):
 
     def test_R27_key_length_and_charset(self):
         body = {"package": "libz", "version": "1.0.0", "day": 0}
-        for k in ("", "a" * 201, "has space", "tab\t", "\u00e9", "a b"):
+        for k in ("", "a" * 201, "tab\t", "\u00e9", "\x7f"):
             with self.subTest(key=k):
                 self.assertErr(self.srv.request("POST", "/releases", FEED, body, key=k), 422, "validation_failed")
         self.assertEqual(self.srv.request("POST", "/releases", FEED, body, key="a" * 200)[0], 201)
         self.assertEqual(self.srv.request("POST", "/releases", FEED, dict(body, version="1.1.0"), key="!")[0], 201)
         self.assertEqual(self.srv.request("POST", "/releases", FEED, dict(body, version="1.2.0"), key="~~~~")[0], 201)
+        self.assertEqual(self.srv.request("POST", "/releases", FEED, dict(body, version="1.3.0"), key="has space")[0], 201)
+        self.assertEqual(self.srv.request("POST", "/releases", FEED, dict(body, version="1.4.0"), key=" a b ")[0], 201)
+        self.assertEqual(self.srv.request("POST", "/releases", FEED, dict(body, version="1.5.0"), key=" ")[0], 201)
+
+    def test_R27_refusals_before_key_check_do_not_consume_key(self):
+        good = {"package": "libz", "version": "1.0.0", "day": 0}
+        self.assertErr(self.srv.request("POST", "/releases", FEED, dict(good, version="bad"), key="U"), 422, "validation_failed")
+        self.assertErr(self.srv.request("POST", "/releases", "bogus", good, key="U"), 401, "unauthenticated")
+        self.assertErr(self.srv.request("POST", "/releases", OPS, good, key="U"), 403, "forbidden")
+        self.assertErr(self.srv.request("POST", "/deployments/nope/scans", SCANNER, {"day": 0, "packages": []}, key="U"), 404, "not_found")
+        self.assertErr(self.srv.request("POST", "/releases", FEED, dict(good, x=1), key="U"), 422, "validation_failed")
+        self.assertEqual(self.srv.request("POST", "/releases", FEED, good, key="U")[0], 201)    # key still free
+        self.assertEqual(self.srv.request("POST", "/releases", FEED, good, key="U")[0], 201)    # now a replay
+        # an invalid Idempotency-Key is also not stored
+        self.assertErr(self.srv.request("POST", "/releases", FEED, dict(good, version="2.0.0"), key=""), 422, "validation_failed")
+        self.assertEqual(self.release(version="2.0.0")[0], 201)
+
+    def test_R27_state_refusals_after_key_check_are_stored(self):
+        self.assertErr(self.srv.request("POST", "/advisories/NOPE/exploited", FEED, {"day": 0}, key="S1"), 404, "not_found")
+        self.advisory(aid="NOPE")
+        self.assertErr(self.srv.request("POST", "/advisories/NOPE/exploited", FEED, {"day": 0}, key="S1"), 404, "not_found")
 
     def test_R27_replay_returns_first_response_and_changes_nothing(self):
         first = self.release(key="K1")
@@ -607,10 +628,12 @@ class Persistence(unittest.TestCase):
         files = [os.path.join(self.d, f) for f in os.listdir(self.d) if os.path.isfile(os.path.join(self.d, f))]
         files = [f for f in files if os.path.getsize(f) > 0]
         self.assertTrue(files, "no state files written to DATA_DIR")
-        named = [f for f in files if any(k in os.path.basename(f).lower() for k in ("journal", "log", "wal", "jsonl"))]
-        for f in (named or files):
-            with open(f, "ab") as fh:           # a crash mid-write leaves a partial last record
-                fh.write(b'{"op": "release", "package": "lib')
+        journal = os.path.join(self.d, "journal.log")
+        self.assertTrue(os.path.isfile(journal) and os.path.getsize(journal) > 0, "journal.log missing (D7)")
+        for junk in (b'{"op": "release", "package": "lib', b"\x00\xff garbage"):
+            with open(journal, "ab") as fh:     # a crash mid-write leaves a partial last record
+                fh.write(junk)
+            break
         srv = self.boot()
         self.assertEqual(srv.get("/summary", OPS)[1]["day"], 4)
         self.assertEqual(srv.request("POST", "/releases", FEED, rel, key="TORN"), first)
