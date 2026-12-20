@@ -3,6 +3,7 @@
 `plan` is pure. The PLAN_STRATEGY environment variable selects the strategy: `schedule` (the
 default) or `starting`, the section 14 policy every improvement is measured against.
 """
+import functools
 import os
 
 HORIZON = 10        # days the schedule looks ahead: every weekly window falls inside it
@@ -60,18 +61,22 @@ def _upgrades(day, deployments, exposures, releases, advisories):
     windows), and the version to move to. That version leaves the least weight open, counting
     the exposures it would itself open; on a tie it is the newest, which later advisories are
     least likely to cover."""
+    end = HORIZON + BEYOND
     by_package, candidates, remaining, best = {}, {}, {}, {}
     for advisory_id, advisory in advisories.items():
         by_package.setdefault(advisory["package"], []).append(advisory_id)
 
-    def left(advisory_id, due):
+    def overdue_in(due):
+        """Days until an exposure is overdue, from 0 (it is) to `end` (not within the schedule)."""
+        return min(max(0, due - day + 1), end)
+
+    def left(advisory_id, late):
         """Weight, per criticality, still to come from each day of the horizon on."""
-        if (advisory_id, due) not in remaining:
-            end, late = HORIZON + BEYOND, max(0, due - day + 1)
-            unit = _weight(advisories[advisory_id], due, due)
-            remaining[advisory_id, due] = [unit * (end - t + 4 * max(0, end - max(t, late)))
-                                           for t in range(HORIZON)]
-        return remaining[advisory_id, due]
+        if (advisory_id, late) not in remaining:
+            unit = _weight(advisories[advisory_id], day, day)
+            remaining[advisory_id, late] = [unit * (end - t + 4 * (end - max(t, late)))
+                                            for t in range(HORIZON)]
+        return remaining[advisory_id, late]
 
     def versions_of(package):
         """The newest version for each distinct set of advisories that cover it."""
@@ -84,12 +89,12 @@ def _upgrades(day, deployments, exposures, releases, advisories):
         return candidates[package]
 
     def choose(package, running, held):
-        now = {a: left(a, due) for a, due in held}
+        now = {a: left(a, late) for a, late in held}
         found = None
         for numbers, v, covered in versions_of(package):
             if numbers <= _numbers(running) or covered.issuperset(now):
                 continue
-            opened = [left(a, day + _days_to_fix(advisories[a]["severity"]))
+            opened = [left(a, overdue_in(day + _days_to_fix(advisories[a]["severity"])))
                       for a in covered if a not in now]
             closed = [now[a] for a in now if a not in covered]
             net = sum(row[0] for row in closed) - sum(row[0] for row in opened)
@@ -104,7 +109,7 @@ def _upgrades(day, deployments, exposures, releases, advisories):
     held_by = {}
     for e in exposures:
         held_by.setdefault((e["deployment_id"], e["package"], e["version"]), []).append(
-            (e["advisory_id"], e["fix_by"]))
+            (e["advisory_id"], overdue_in(e["fix_by"])))
     values, versions = {}, {}
     for (deployment_id, package, running), held in held_by.items():
         same = (package, running, tuple(held))
@@ -184,6 +189,7 @@ def _days_to_fix(severity):
     return next(days for floor, days in DAYS_TO_FIX if severity >= floor)
 
 
+@functools.lru_cache(maxsize=10_000)
 def _numbers(version):
     return tuple(map(int, version.split(".")))
 

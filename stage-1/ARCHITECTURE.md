@@ -17,3 +17,13 @@ Tests: tests/test_versions.py, tests/test_exposure.py (stubs raise NotImplemente
 `app/planner.py`: `plan(day, slots, deployments, exposures, releases, advisories) -> [{"deployment_id","package","version"}]`, pure.
 Inputs: deployments {id:{criticality,windows,packages:{pkg:ver}}}; exposures = open section-9 dicts; releases {pkg:[versions]}; advisories {id:{package,ranges,severity,exploited_day}}.
 Tests (tests/test_planner.py) assert strictly: rules 3 and 4, each upgrade closes at least one open exposure, count == min(slots, closable (deployment,package) pairs), inputs not mutated, large world < 1s. Quality: >= section-14 baseline only on worlds where all deployments share windows; strictly better on two constructed worlds. Any closing version is accepted (not necessarily the oldest).
+
+### How the planner decides
+Each exposed (deployment, package) gets the version that leaves the least weight open, counting exposures that version would itself open; on a tie, the newest. Those upgrades are then assigned to the slots of the next 10 days, respecting windows, to remove the most weight; the plan is what falls on today, topped up by weight so rule 4 holds.
+
+Slots are the scarce resource: this lets a deployment that patches daily wait for one that patches weekly, and puts an exposure about to go overdue first. Future days are assumed to have today's slots.
+
+- Bound: at most 800 upgrades enter the assignment; the rest are ranked by weight alone.
+- Output is deterministic: integer arithmetic, ties broken by deployment id, then package.
+- `PLAN_STRATEGY=starting` in the environment selects the section 14 policy, the reference for measurements. Default: `schedule`.
+- Measured over 5 fresh simulated quarters: loss 52.0% to 63.9% below section 14, mean 56.4%. A plan at section 2's maximum (300 deployments x 30 packages, about 19,000 exposures) takes about 200 ms, 383 ms at worst. Details: `notes/stage-1/W3.md`.
