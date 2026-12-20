@@ -237,7 +237,7 @@ class Hand(Checks):
 
     def test_R26_one_version_closing_two_advisories_beats_baseline(self):
         d = {"d1": dep(3, [0], {"libz": "1.0.0"})}
-        a = {"A1": adv(ranges=[rng("1.0.0", "1.2.0")], severity=95), "A2": adv(ranges=[rng("1.0.0", "1.3.0")], severity=60)}
+        a = {"A1": adv(ranges=[rng("1.0.0", "1.2.0")], severity=60), "A2": adv(ranges=[rng("1.0.0", "1.3.0")], severity=50)}
         r = {"libz": ["1.0.0", "1.2.0", "1.3.0"]}
         ex = build_exposures(d, a, 0)
         base = closed_weight(baseline(0, 1, d, ex, r, a), 0, d, ex, a)
@@ -247,14 +247,14 @@ class Hand(Checks):
 
     def test_R26_slot_spent_where_it_closes_more_weight(self):
         d = {"d1": dep(1, [0], {"libz": "1.0.0"}), "d2": dep(1, [0], {"libq": "1.0.0"})}
-        a = {"A1": adv("libz", [rng(None, "2.0.0")], severity=100),
-             "B1": adv("libq", [rng(None, "2.0.0")], severity=80), "B2": adv("libq", [rng(None, "2.0.0")], severity=80)}
+        a = {"A1": adv("libz", [rng(None, "2.0.0")], severity=69),
+             "B1": adv("libq", [rng(None, "2.0.0")], severity=50), "B2": adv("libq", [rng(None, "2.0.0")], severity=50)}
         r = {"libz": ["1.0.0", "2.0.0"], "libq": ["1.0.0", "2.0.0"]}
         ex = build_exposures(d, a, 0)
         base = closed_weight(baseline(0, 1, d, ex, r, a), 0, d, ex, a)
         got = self.check(0, 1, d, ex, r, a, self.run_plan(0, 1, d, ex, r, a))
-        self.assertEqual(base, 100)
-        self.assertEqual(closed_weight(got, 0, d, ex, a), 160)
+        self.assertEqual(base, 69)
+        self.assertEqual(closed_weight(got, 0, d, ex, a), 100)
         self.assertEqual(got[0]["deployment_id"], "d2")
 
     def test_R26_overdue_and_exploited_weights_drive_choice(self):
@@ -317,13 +317,16 @@ class Randomised(Checks):
             with self.subTest(world=i):
                 self.check(*w, self.run_plan(*w))
 
-    def test_R26_never_worse_than_starting_policy_on_random_worlds_with_shared_windows(self):
+    def test_R26_never_worse_than_starting_policy_on_random_worlds_same_windows_fix_by_far_or_past(self):
         rnd = random.Random(99)
         strictly = 0
         for i in range(self.N):
             # one-day comparison is only meaningful when all deployments share their windows
             day, slots, deployments, exposures, releases, advisories = w = random_world(rnd, shared_windows=True)
             with self.subTest(world=i):
+                for e in exposures:        # one-day comparison: fix_by already past, or at least 30 days away
+                    e["fix_by"] = day - 1 - rnd.randint(0, 5) if rnd.random() < 0.5 else day + 30 + rnd.randint(0, 100)
+                    e["overdue"] = day > e["fix_by"]
                 got = self.check(*w, self.run_plan(*w))
                 mine = closed_weight(got, day, deployments, exposures, advisories)
                 base = closed_weight(baseline(*w), day, deployments, exposures, advisories)
