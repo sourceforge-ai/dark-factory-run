@@ -42,3 +42,14 @@ R32 Release of a newer version does not open exposures by itself (only scans/adv
 | W2 | implementer-2 | implementer | R2,R5,R7,R8,R17-R19,R22,R25,R31,R32 pure domain (versions, ranges, exposure engine, weights, summary) | stage-1/app/versions.py, exposure.py | - | tests pending | - |
 | W3 | planner | implementer-2 | R3,R4,R24,R26 planner.py pure function | stage-1/app/planner.py | W2 interfaces | tests pending | - |
 | W4 | implementer | test-writer | R16-R24 HTTP wiring of domain+planner | stage-1/app/routes.py | W1,W2,W3 | blocked | - |
+
+## Decisions
+D1 /tokens body: {token, day} + exactly one of {role: feed|scanner} or {team_id}; (from harness sample). Response {"token":{role|team_id, day}}.
+D2 Unknown query params on GET /exposures -> 422.
+D3 Version change with advisory still matching = same exposure (opened_day, fix_by kept; version updated).
+D4 Idempotency-Key: printable ASCII 0x21-0x7E, 1..200.
+D5 W4 test+W1 tests both by test-writer; Dockerfile/RUN.md owned by verifier.
+D4' (replaces D4) Idempotency-Key: 1..200 chars of printable ASCII 0x20-0x7E (space allowed); empty/>200/control/non-ASCII -> 422.
+D6 Responses produced before the key check (401,403,path 404,body 422, key 422) are NOT stored; the key stays unused (same key with a corrected body succeeds). Responses produced after (409 idempotency_key_reuse excepted, stale_time 409, state errors 404/409, 201/200) are stored and replayed.
+D7 Journal file is $DATA_DIR/journal.log, one JSON object per line; a torn/garbage last line is ignored on start.
+New tests required (test-writer): stale_time refusal stored -> same key different body = 409 idempotency_key_reuse; /tokens refusals (404 unknown team, 409 token_taken) replay; torn journal tail; body-422 does not consume key; key with space accepted.
