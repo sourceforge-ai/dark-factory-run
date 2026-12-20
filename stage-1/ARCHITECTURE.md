@@ -12,3 +12,8 @@
 - `open_exposures(day)` -> section-9 dicts sorted by (deployment_id, advisory_id), overdue = day > fix_by; `summary(day)` -> {day, open_exposures, overdue, exploited_open, risk}.
 - Planner views: `planner_deployments()` {id:{criticality,windows,packages:{pkg:ver}}}, `planner_releases()` {pkg:[versions sorted numerically]}, `planner_advisories()` {id:{package,ranges,severity,exploited_day}}.
 Tests: tests/test_versions.py, tests/test_exposure.py (stubs raise NotImplementedError).
+
+## W3 planner
+`app/planner.py`: `plan(day, slots, deployments, exposures, releases, advisories) -> [{"deployment_id","package","version"}]`, pure.
+Inputs: deployments {id:{criticality,windows,packages:{pkg:ver}}}; exposures = open section-9 dicts; releases {pkg:[versions]}; advisories {id:{package,ranges,severity,exploited_day}}.
+Tests (tests/test_planner.py) assert strictly: rules 3 and 4, each upgrade closes at least one open exposure, count == min(slots, closable (deployment,package) pairs), inputs not mutated, large world < 1s. Quality: >= section-14 baseline only on worlds where all deployments share windows; strictly better on two constructed worlds. Any closing version is accepted (not necessarily the oldest).
