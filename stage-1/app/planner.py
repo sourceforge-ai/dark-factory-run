@@ -3,13 +3,14 @@
 `plan` is pure. The PLAN_STRATEGY environment variable selects the strategy: `schedule` (the
 default) or `starting`, the section 14 policy every improvement is measured against.
 """
-import functools
 import os
+
+from app.exposure import fix_by, weight
+from app.versions import in_range, parse_version
 
 HORIZON = 10        # days the schedule looks ahead: every weekly window falls inside it
 BEYOND = 2          # days after the horizon that still count, so its last day is worth using
 MAX_SCHEDULED = 800  # bounds the search; upgrades past it are ranked by weight alone
-DAYS_TO_FIX = ((90, 7), (70, 30), (40, 90), (0, 180))      # section 9: severity floor, days
 NEVER = float("-inf")
 
 
@@ -24,20 +25,20 @@ def plan(day, slots, deployments, exposures, releases, advisories):
 def starting(day, slots, deployments, exposures, releases, advisories):
     """The starting policy, exactly as section 14 states it."""
     ranked = sorted(
-        (-deployments[e["deployment_id"]]["criticality"]
-         * _weight(advisories[e["advisory_id"]], e["fix_by"], day),
+        (-_weight(deployments[e["deployment_id"]]["criticality"], advisories[e["advisory_id"]],
+                  e["fix_by"], day),
          e["deployment_id"], e["advisory_id"], e["package"], e["version"])
         for e in exposures if day % 7 in deployments[e["deployment_id"]]["windows"])
-    ordered = {p: sorted(versions, key=_numbers) for p, versions in releases.items()}
+    ordered = {p: sorted(versions, key=parse_version) for p, versions in releases.items()}
     chosen = {}
     for _, deployment_id, advisory_id, package, running in ranked:
         if len(chosen) >= slots:
             break
         if (deployment_id, package) in chosen:
             continue
-        ranges = advisories[advisory_id]["ranges"]
+        ranges, at = advisories[advisory_id]["ranges"], parse_version(running)
         closing = next((v for v in ordered.get(package, ())
-                        if _numbers(v) > _numbers(running) and not _inside(v, ranges)), None)
+                        if parse_version(v) > at and not _inside(v, ranges)), None)
         if closing is not None:
             chosen[deployment_id, package] = closing
     return [(*pair, version) for pair, version in chosen.items()]
@@ -73,7 +74,7 @@ def _upgrades(day, deployments, exposures, releases, advisories):
     def left(advisory_id, late):
         """Weight, per criticality, still to come from each day of the horizon on."""
         if (advisory_id, late) not in remaining:
-            unit = _weight(advisories[advisory_id], day, day)
+            unit = _weight(1, advisories[advisory_id], day, day)
             remaining[advisory_id, late] = [unit * (end - t + 4 * (end - max(t, late)))
                                             for t in range(HORIZON)]
         return remaining[advisory_id, late]
@@ -82,19 +83,19 @@ def _upgrades(day, deployments, exposures, releases, advisories):
         """The newest version for each distinct set of advisories that cover it."""
         if package not in candidates:
             newest = {}
-            for v in sorted(releases.get(package, ()), key=_numbers):
+            for v in sorted(releases.get(package, ()), key=parse_version):
                 newest[frozenset(a for a in by_package.get(package, ())
                                  if _inside(v, advisories[a]["ranges"]))] = v
-            candidates[package] = [(_numbers(v), v, covered) for covered, v in newest.items()]
+            candidates[package] = [(parse_version(v), v, covered) for covered, v in newest.items()]
         return candidates[package]
 
     def choose(package, running, held):
         now = {a: left(a, late) for a, late in held}
         found = None
         for numbers, v, covered in versions_of(package):
-            if numbers <= _numbers(running) or covered.issuperset(now):
+            if numbers <= parse_version(running) or covered.issuperset(now):
                 continue
-            opened = [left(a, overdue_in(day + _days_to_fix(advisories[a]["severity"])))
+            opened = [left(a, overdue_in(fix_by(day, advisories[a]["severity"])))
                       for a in covered if a not in now]
             closed = [now[a] for a in now if a not in covered]
             net = sum(row[0] for row in closed) - sum(row[0] for row in opened)
@@ -179,25 +180,12 @@ def _moves(values, held, a):
     return best
 
 
-def _weight(advisory, due, day):
-    """Section 11's weight for a deployment of criticality 1."""
-    exploited = advisory["exploited_day"] is not None and advisory["exploited_day"] <= day
-    return advisory["severity"] * (10 if exploited else 1) * (5 if day > due else 1)
-
-
-def _days_to_fix(severity):
-    return next(days for floor, days in DAYS_TO_FIX if severity >= floor)
-
-
-@functools.lru_cache(maxsize=10_000)
-def _numbers(version):
-    return tuple(map(int, version.split(".")))
+def _weight(criticality, advisory, due, day):
+    return weight(criticality, advisory["severity"], advisory["exploited_day"], due, day)
 
 
 def _inside(version, ranges):
-    at = _numbers(version)
-    return any((r["introduced"] is None or at >= _numbers(r["introduced"]))
-               and (r["fixed"] is None or at < _numbers(r["fixed"])) for r in ranges)
+    return any(in_range(version, r) for r in ranges)
 
 
 STRATEGIES = {"schedule": schedule, "starting": starting}
