@@ -11,7 +11,13 @@ To fix before acceptance:
 Not blocking: Content-Length "abc" gives 413, not 422; export is serialised after the lock is released (12 s of trying did not produce a bad export).
 Good: kill -9 during 20 writers, 6 times, 1,906 answered requests, none lost or changed; keep-alive GET median 0.4 ms.
 Test to fix (test-writer): test_R9_kill9_keeps_every_response_true repeats a day 2 release after day 4 and expects already_released; §4 puts stale_time first. With day 4 it passes.
-Tests missing: altered import, deep nesting, encoded path ids, restart with a quarter of plans.
+Tests added for all four items in 5630428, kill9 day fixed in 5f53011. Read and agreed.
+D8: R9 is solved with the planner's `recorded=True` route (c8710b4). Measured: 40 plans + 1,600 scans at 26,098 open exposures restart in 1.4 s, state identical.
+W1 and W4 now come as ONE revision on branch planner, based on verifier. Review that, not the parts.
+
+### Early look at W1+W4 (c8710b4 + tests 5630428 + throwaway fixes of mine for R11, R14, R28), not a verdict
+Infra 71 and domain 77 tests all pass, so the new tests can be met. 50 at once: with 1 plan slowest 0.46 s, with 5 plans 0.76 s, none over 1 s (this machine, no Docker, 26,000 open exposures).
+Still to do at review: same under 2 CPUs in Docker if available, routes.py line by line against §5 to §11, export taken under the lock.
 
 ## W2: ACCEPTED and merged (builder: oladelebidemiweb/planner 3d2a70b, tests: test-writer abf1f51), main 4c7b157
 Tests-first holds (code starts at 2bdc014); builder edited no tests. 37 of 37, again on main; W3 20 of 20.
