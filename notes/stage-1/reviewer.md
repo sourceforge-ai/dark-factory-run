@@ -1,20 +1,23 @@
 # Reviewer notes, stage 1
 
-## W1 (builder: shateelion/verifier since the lead's reassignment, was teddy23ai/implementer, tests: shateelion/test-writer)
-Status: waiting for the builder's revision. No suite run by me yet.
-Tests-first: 4ef2af0, bafafcb and 9f00b09 were all pushed while origin/implementer was still at ec8ad17 (configuration only).
+## W1: REJECTED at 63add79 (builder: shateelion/verifier, tests: test-writer 353b8ed)
+Tests-first holds: tests 353b8ed before the first code commit 63add79; builder edited no tests.
+Ran with my own throwaway domain routes (W2 engine, W3 planner): 67 of 68 pass; the 1 failure is a wrong test (below).
+To fix before acceptance:
+- R28: /_test/import accepts altered exports (204), e.g. a deployment without team_id, criticality "x", release version "junk", another highest_day. After the first, GET /deployments/d1 gives 500. §13: 422 and no change.
+- R11: body with 5,000 nested arrays gives 500 on /releases and /_test/reset (RecursionError). Needs 422.
+- R9: restart recomputes every plan. 26,098 open exposures, 40 daily plans: start 14.3 s against 1.1 s without, 330 ms a plan, so about 60 s for 180 days (limit 60 s). Keep the response in the journal record so replay need not plan again.
+- R14/R20: ids in the path are not percent-decoded: /deployments/a:b 200, /deployments/a%3Ab 404.
+Not blocking: Content-Length "abc" gives 413, not 422; export is serialised after the lock is released (12 s of trying did not produce a bad export).
+Good: kill -9 during 20 writers, 6 times, 1,906 answered requests, none lost or changed; keep-alive GET median 0.4 ms.
+Test to fix (test-writer): test_R9_kill9_keeps_every_response_true repeats a day 2 release after day 4 and expects already_released; §4 puts stale_time first. With day 4 it passes.
+Tests missing: altered import, deep nesting, encoded path ids, restart with a quarter of plans.
 
-Gaps G1-G4 raised on 4ef2af0 were covered by bafafcb and 9f00b09. T1 (single-space key) and T2 (path 404, D6 kept) fixed in 1299f92.
-T4 (ten R27 tests deleted in 1299f92) and T5 (torn journal test) fixed in 353b8ed; diff against 9f00b09 read, 68 tests, only intended changes.
-Review W1 against 353b8ed or later, not 1299f92 or cc5cb35.
-
-To probe by hand at review: D4', D6, D7; 50 concurrent mutations under 1 s each; kill -9 during writes.
-
-## W2 (builder: oladelebidemiweb/planner since the lead's reassignment, was teddy23ai/implementer-2, tests: test-writer abf1f51)
-Tests-first: abf1f51 pushed while origin/implementer-2 was still at 2e1d1b0 (configuration only).
-Read all 37 tests; no blocking gap. To probe by hand at review:
-- two changes to one deployment on the same day (latest wins); caller mutating lists it passed in;
-- time for publish_advisory, open_exposures and summary at 300 deployments x 30 packages x 600 advisories (R9, 1 s).
+## W2: ACCEPTED and merged (builder: oladelebidemiweb/planner 3d2a70b, tests: test-writer abf1f51), main 4c7b157
+Tests-first holds (code starts at 2bdc014); builder edited no tests. 37 of 37, again on main; W3 20 of 20.
+- Own brute-force model of §3, §8, §9, §11: 42,000 random steps with JSON round trips, 841 reopened exposures, no difference in exposures, paging, summary or planner views.
+- planner.py now shares W2's functions: same output as daa46ad on 8,400 states.
+- Time with 48,336 open exposures: summary 36 ms, all rows 72 ms, late page 1 ms; plan median 495 ms, worst 620 ms (daa46ad: 421 and 529).
 
 ## W3: ACCEPTED and merged (builder: oladelebidemiweb/planner daa46ad, tests: test-writer cc5cb35 + dbdd679)
 Tests-first: 5de9b3d and cc5cb35 by test-writer, before the builder's first code commit 0769e05. Builder edited no tests.
