@@ -170,5 +170,22 @@ class Load(unittest.TestCase):
         self.timed("POST", "/plans", OPS, {"day": 14, "slots": 1000}, key="plan-14")
 
 
+    def test_5_restart_with_many_plans_stays_within_the_limit(self):
+        """R9: a restart replays the whole history; 120 plans over ~26k open exposures must not dominate the 60 s budget."""
+        first = None
+        for day in range(15, 135):
+            r = self.srv.request("POST", "/plans", OPS, {"day": day, "slots": 1000}, key="bulk-plan-%d" % day, timeout=15)
+            self.assertEqual(r[0], 201, r)
+            first = first or r
+        summary = self.timed("GET", "/summary", OPS)
+        self.srv.kill()
+        t0 = time.time()
+        type(self).srv = Server(self.srv.data_dir).start(wait=60)
+        took = time.time() - t0
+        self.assertLess(took, 30.0, "restart took %.1fs with 120 plans in the history" % took)
+        self.assertEqual(self.timed("GET", "/summary", OPS), summary)
+        self.assertEqual(self.srv.request("POST", "/plans", OPS, {"day": 15, "slots": 1000}, key="bulk-plan-15", timeout=15), first)
+
+
 if __name__ == "__main__":
     unittest.main()
