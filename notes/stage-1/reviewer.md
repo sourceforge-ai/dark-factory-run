@@ -19,7 +19,7 @@ Read all 37 tests; no blocking gap. To probe by hand at review:
 
 ## W3 (builder: oladelebidemiweb/planner, tests: test-writer 5de9b3d)
 Tests-first: 5de9b3d pushed while origin/planner held only notes (3fccec4).
-- T6 test_R26_never_worse_than_starting_policy...: compares one day's closed weight on shared windows. Planner's W3.md measured its scheduler closing less today in 202 of 500 worlds with weekly windows when fix-by days pass soon, so the test would reject the better design. Needs every fix-by day past or 60+ days away.
+- T6 test_R26_never_worse_than_starting_policy...: compares one day's closed weight on shared windows. Planner's W3.md measured its scheduler closing less today in 202 of 500 worlds with weekly windows when fix-by days pass soon, so the test would reject the better design. Fixed in cc5cb35 (fix-by past or 30+ days away; the planner measured 60+).
 - Checked and dropped: the metric ignores exposures an upgrade newly opens. A one-day optimal planner that counts them was rejected in 0 of 300 worlds, so this is not a problem in practice.
 To probe at review: quarter loss against section 14 on fresh seeds; /plans through HTTP under 1 s at full volume; same output under different PYTHONHASHSEED.
 
