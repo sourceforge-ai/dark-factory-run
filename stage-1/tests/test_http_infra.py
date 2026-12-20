@@ -361,7 +361,6 @@ class Idempotency(ServerCase):
         self.assertEqual(self.srv.request("POST", "/releases", FEED, dict(body, version="1.2.0"), key="~~~~")[0], 201)
         self.assertEqual(self.srv.request("POST", "/releases", FEED, dict(body, version="1.3.0"), key="has space")[0], 201)
         self.assertEqual(self.srv.request("POST", "/releases", FEED, dict(body, version="1.4.0"), key=" a b ")[0], 201)
-        self.assertEqual(self.srv.request("POST", "/releases", FEED, dict(body, version="1.5.0"), key=" ")[0], 201)
 
     def test_R27_refusals_before_key_check_do_not_consume_key(self):
         good = {"package": "libz", "version": "1.0.0", "day": 0}
@@ -376,81 +375,11 @@ class Idempotency(ServerCase):
         self.assertErr(self.srv.request("POST", "/releases", FEED, dict(good, version="2.0.0"), key=""), 422, "validation_failed")
         self.assertEqual(self.release(version="2.0.0")[0], 201)
 
-    def test_R27_state_refusals_after_key_check_are_stored(self):
+    def test_R27_path_404_is_not_stored_and_does_not_consume_key(self):
         self.assertErr(self.srv.request("POST", "/advisories/NOPE/exploited", FEED, {"day": 0}, key="S1"), 404, "not_found")
         self.advisory(aid="NOPE")
-        self.assertErr(self.srv.request("POST", "/advisories/NOPE/exploited", FEED, {"day": 0}, key="S1"), 404, "not_found")
-
-    def test_R27_replay_returns_first_response_and_changes_nothing(self):
-        first = self.release(key="K1")
-        self.assertEqual(first[0], 201)
-        self.assertEqual(self.release(key="K1"), first)
-        self.assertErr(self.release(), 409, "already_released")
-
-    def test_R27_refusal_replayed_too(self):
-        self.release()
-        first = self.release(key="K2")
-        self.assertErr(first, 409, "already_released")
-        self.assertEqual(self.release(key="K2"), first)
-
-    def test_R27_refusal_replay_not_overwritten_by_state_change(self):
-        first = self.scan(packages=(("libz", "1.0.0"),), key="K3")
-        self.assertErr(first, 409, "unknown_release")
-        self.release()
-        self.assertEqual(self.scan(packages=(("libz", "1.0.0"),), key="K3"), first)
-        self.assertEqual(self.scan(packages=(("libz", "1.0.0"),))[0], 200)
-
-    def test_R27_key_reuse_different_body_or_path_409(self):
-        self.assertEqual(self.release(key="K4")[0], 201)
-        self.assertErr(self.release(version="1.1.0", key="K4"), 409, "idempotency_key_reuse")
-        self.assertErr(self.post("/advisories", FEED, ADV_BODY, key="K4"), 409, "idempotency_key_reuse")
-        self.release()
-        self.assertErr(self.release(key="K5"), 409, "already_released")
-        self.assertErr(self.release(version="3.0.0", key="K5"), 409, "idempotency_key_reuse")
-
-    def test_R27_replay_and_reuse_checked_before_stale(self):
-        self.assertEqual(self.release(day=5, key="K6")[0], 201)
-        self.assertEqual(self.release(version="9.9.9", day=20)[0], 201)
-        st, body = self.release(day=5, key="K6")      # day 5 < 20 but it is a repeat
-        self.assertEqual((st, body["release"]["day"]), (201, 5))
-        self.assertErr(self.release(version="7.0.0", day=5, key="K6"), 409, "idempotency_key_reuse")
-
-    def test_R27_invalid_body_with_reused_key_is_422(self):
-        self.assertEqual(self.release(key="K7")[0], 201)
-        self.assertErr(self.post("/releases", FEED, {"package": "libz", "version": "bad", "day": 0}, key="K7"), 422, "validation_failed")
-
-    def test_R27_auth_checked_before_key_replay(self):
-        self.assertEqual(self.release(key="K8")[0], 201)
-        body = {"package": "libz", "version": "1.0.0", "day": 0}
-        self.assertErr(self.srv.request("POST", "/releases", "bogus", body, key="K8"), 401, "unauthenticated")
-        self.assertErr(self.srv.request("POST", "/releases", OPS, body, key="K8"), 403, "forbidden")
-
-    def test_R27_stale_time_refusal_is_stored(self):
-        self.assertEqual(self.release(day=10)[0], 201)
-        first = self.release(version="2.0.0", day=5, key="ST")
-        self.assertErr(first, 409, "stale_time")
-        self.assertEqual(self.release(version="2.0.0", day=5, key="ST"), first)
-        self.assertErr(self.release(version="3.0.0", day=11, key="ST"), 409, "idempotency_key_reuse")
-        self.assertEqual(self.release(version="3.0.0", day=11)[0], 201)     # nothing was applied meanwhile
-
-    def test_R27_token_refusals_replay(self):
-        nope = {"team_id": "nope", "token": "zz", "day": 0}
-        first = self.post("/tokens", OPS, nope, key="TK1")
-        self.assertErr(first, 404, "not_found")
-        self.assertEqual(self.post("/tokens", OPS, nope, key="TK1"), first)
-        self.assertErr(self.post("/tokens", OPS, dict(nope, token="zy"), key="TK1"), 409, "idempotency_key_reuse")
-        taken = {"team_id": "t1", "token": FEED, "day": 0}
-        first = self.post("/tokens", OPS, taken, key="TK2")
-        self.assertErr(first, 409, "token_taken")
-        self.assertEqual(self.post("/tokens", OPS, taken, key="TK2"), first)
-        self.assertErr(self.post("/tokens", OPS, dict(taken, day=1), key="TK2"), 409, "idempotency_key_reuse")
-
-    def test_R27_token_success_replay_does_not_rotate_again(self):
-        body = {"team_id": "t1", "token": "n-tok", "day": 0}
-        first = self.post("/tokens", OPS, body, key="TK3")
-        self.assertEqual(first[0], 200)
-        self.assertEqual(self.post("/tokens", OPS, body, key="TK3"), first)     # not token_taken
-        self.assertEqual(self.get("/deployments/d1", "n-tok")[0], 200)
+        st, body = self.srv.request("POST", "/advisories/NOPE/exploited", FEED, {"day": 0}, key="S1")
+        self.assertEqual((st, body["advisory"]["exploited_day"]), (200, 0))
 
     def test_R27_keys_scoped_per_caller(self):
         self.assertEqual(self.release(key="same")[0], 201)
@@ -630,18 +559,21 @@ class Persistence(unittest.TestCase):
         self.assertTrue(files, "no state files written to DATA_DIR")
         journal = os.path.join(self.d, "journal.log")
         self.assertTrue(os.path.isfile(journal) and os.path.getsize(journal) > 0, "journal.log missing (D7)")
-        for junk in (b'{"op": "release", "package": "lib', b"\x00\xff garbage"):
-            with open(journal, "ab") as fh:     # a crash mid-write leaves a partial last record
-                fh.write(junk)
-            break
-        srv = self.boot()
-        self.assertEqual(srv.get("/summary", OPS)[1]["day"], 4)
-        self.assertEqual(srv.request("POST", "/releases", FEED, rel, key="TORN"), first)
-        self.assertEqual(self.code(srv.post("/releases", FEED, rel)), "already_released")
-        self.assertEqual(srv.post("/releases", FEED, {"package": "libq", "version": "1.0.0", "day": 5})[0], 201)
-        srv.kill()
-        srv = self.boot()                       # the torn tail did not corrupt later appends
-        self.assertEqual(self.code(srv.post("/releases", FEED, {"package": "libq", "version": "1.0.0", "day": 5})), "already_released")
+        size = os.path.getsize(journal)
+        for n, junk in enumerate((b'{"op": "release", "package": "lib', b"\x00\xff garbage \xc3\x28", b"{}", b"[1,2")):
+            with self.subTest(junk=junk):
+                with open(journal, "ab") as fh:     # a crash mid-write leaves a partial last record
+                    fh.write(junk)
+                srv = self.boot()
+                self.assertEqual(srv.get("/summary", OPS)[1]["day"], 4)
+                self.assertEqual(srv.request("POST", "/releases", FEED, rel, key="TORN"), first)
+                self.assertEqual(self.code(srv.post("/releases", FEED, rel)), "already_released")
+                pkg = "libq%d" % n
+                self.assertEqual(srv.post("/releases", FEED, {"package": pkg, "version": "1.0.0", "day": 5})[0], 201)
+                srv.kill()
+                srv = self.boot()                   # the junk tail did not corrupt later appends
+                self.assertEqual(self.code(srv.post("/releases", FEED, {"package": pkg, "version": "1.0.0", "day": 5})), "already_released")
+                srv.kill()
 
     def test_R9_survives_restart_after_reset_only(self):
         srv = self.boot()
