@@ -29,9 +29,12 @@ class Route:
     execute execute(ctx, data) -> (status, payload). Raise ApiError for state errors *before*
             changing anything. Mutate ctx.state directly; it is journaled by replaying the request.
             Must be deterministic: depend only on ctx.state, ctx.params, ctx.identity and data.
+    recorded True when the answer is too slow to work out again on every restart: the journal
+            keeps it, and execute finds it in ctx.recorded when the request is replayed.
     """
 
-    def __init__(self, method, pattern, roles, execute, validate=None, check=None, keyed=False):
+    def __init__(self, method, pattern, roles, execute, validate=None, check=None, keyed=False,
+                 recorded=False):
         self.method = method
         self.regex = re.compile(pattern + r"\Z")
         self.roles = set(roles)
@@ -39,14 +42,16 @@ class Route:
         self.validate = validate
         self.check = check
         self.keyed = keyed
+        self.recorded = recorded
 
 
 class Ctx:
-    def __init__(self, state, params, query, identity):
+    def __init__(self, state, params, query, identity, recorded=None):
         self.state = state          # the whole service state: a plain JSON-serialisable dict
         self.params = params        # path parameters
         self.query = query          # dict name -> list of values (GET)
         self.identity = identity    # "feed" | "scanner" | "ops" | "team:<team_id>"
+        self.recorded = recorded    # the first answer, when a recorded route is replayed
 
     @property
     def role(self):

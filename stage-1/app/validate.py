@@ -1,11 +1,6 @@
 """Strict request validation helpers (no third-party code)."""
-import re
-
 from app.core import invalid
-
-_VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
-_PACKAGE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
-_ID = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+from app.versions import parse_version, valid_id as is_id, valid_package_name as is_package
 
 
 def is_int(x):
@@ -17,15 +12,19 @@ def is_day(x):
 
 
 def is_version(s):
-    return isinstance(s, str) and _VERSION.fullmatch(s) is not None
+    try:
+        return bool(parse_version(s))
+    except ValueError:
+        return False
 
 
-def is_package(s):
-    return isinstance(s, str) and _PACKAGE.fullmatch(s) is not None
+def is_criticality(x):
+    return is_int(x) and 1 <= x <= 5
 
 
-def is_id(s):
-    return isinstance(s, str) and _ID.fullmatch(s) is not None
+def is_windows(x):
+    return (isinstance(x, list) and len(x) > 0 and all(is_int(d) and 0 <= d <= 6 for d in x)
+            and len(set(x)) == len(x))
 
 
 def fields(obj, required, optional=()):
