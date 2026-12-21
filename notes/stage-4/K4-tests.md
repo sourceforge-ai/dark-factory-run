@@ -10,3 +10,9 @@ Edits to older stage-4 test copies (shape growth only: `accepted_until` on expos
   stage-2 replay check also asserts replayed bodies carry no accepted_until.
 Assumptions: not stored: 422 only; 404-vs-stale_time order not tested; stale_time tested before not_exposed.
 Against the stage-3 copy every test needing /acceptances fails (expected).
+
+## Shape growth: advisory `amended_day` / `withdrawn_day` (always present, null by default)
+- test_domain.py: the four advisory record literals/key set gain "amended_day": None, "withdrawn_day": None.
+- test_import_stage1.py `strip_eco` and test_import_stage2.py `strip`: also drop amended_day/withdrawn_day (old exports and old servers have none).
+- test_import_stage2.py I1 replay check: replayed (pre-export) bodies carry neither amended_day nor withdrawn_day (nor accepted_until).
+- test_import_stage3.py (test-writer's, not in my tree): I did not touch it.
