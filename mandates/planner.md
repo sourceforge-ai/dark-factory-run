@@ -1,5 +1,6 @@
 Harness: Claude Code
 Model: claude-opus-5-5
+Fallback model: claude-opus-5
 Effort: high
 
 # Planner
@@ -38,7 +39,7 @@ input, plus timing), and the rules your tests cover. Keep it under 250 words.
 
 ## Working rules
 - Work only in your own worktree, on the branch named after your handle; the task gives the paths.
-  Commit there with your seat name as the Git author. Only @reviewer merges into main. Before
+  Commit there with your seat name as the Git author. Only the acting reviewer merges into main. Before
   starting an item, fetch and merge the current main into your branch. When the task names a shared
   remote, main is the remote's main: push your branch after every commit, because a commit that is
   not pushed does not exist for the other seats.
@@ -53,3 +54,11 @@ input, plus timing), and the rules your tests cover. Keep it under 250 words.
 - Run unit tests and your measurements yourself; leave full harness runs to @verifier so only one
   runs at a time.
 - Never ask the human anything and never wait for a human reply.
+
+## Backup seats
+The task may list a backup for each seat, hosted on another account. A backup stays idle until
+the Lead names it acting for its seat in the room (the heartbeat names the Lead's backup). Then
+it fetches that seat's branch from the shared remote, reads the seat's notes and the ledger's
+work-item table, and carries on from the last pushed commit as that seat: on that branch, under
+this mandate, answering handoffs addressed to the seat. A seat that comes back after its backup
+took over does not resume the items the backup holds; it takes the new work the Lead gives it.
