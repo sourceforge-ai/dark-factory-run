@@ -41,6 +41,8 @@ from . import versions
 DEFAULT_STRATEGY = "better"
 HORIZON = 7
 GUARD_MAX_EXPOSURES = 600     # compare with the starting policy's plan only in worlds this small
+ITEMS_PER_PAIR = 4           # candidate version classes (bundles) kept per exposed package of a deployment
+BIG_WORLD_PAIRS = 3000       # above this many exposed pairs, keep fewer candidate bundles per pair
 MAX_OPTIONS = 8              # companion versions tried per requirement
 MAX_EXTRA = 5                # most companions added to one forced upgrade
 NODE_CAP = 500               # search nodes per completion
@@ -330,18 +332,26 @@ class _Context:
         return ds.rev
 
     def first_violation(self, ds, assign):
-        for k in sorted(assign):
-            vk = self.pk(k).vkeys[assign[k]]
-            for name, lo, hi in self.pk(k).reqs.get(vk, ()):
-                if not self._holds(ds, assign, k[0], name, lo, hi):
-                    return ("a", k, name, lo, hi)
-        rev = self._reverse(ds)
-        for p in sorted(assign):
-            for q, lo, hi in rev.get(p, ()):
-                if q in assign:
+        pkgs = self.pkgs
+        keys = sorted(assign) if len(assign) > 1 else list(assign)
+        for k in keys:
+            pk = pkgs.get(k) or self.pk(k)
+            reqs = pk.reqs.get(pk.vkeys[assign[k]])
+            if reqs:
+                for name, lo, hi in reqs:
+                    if not self._holds(ds, assign, k[0], name, lo, hi):
+                        return ("a", k, name, lo, hi)
+        rev = ds.rev if ds.rev is not None else self._reverse(ds)
+        if rev:
+            for p in keys:
+                lst = rev.get(p)
+                if not lst:
                     continue
-                if not self._holds(ds, assign, p[0], p[1], lo, hi):
-                    return ("b", q)
+                for q, lo, hi in lst:
+                    if q in assign:
+                        continue
+                    if not self._holds(ds, assign, p[0], p[1], lo, hi):
+                        return ("b", q)
         return None
 
     def consistent(self, ds, assign):
@@ -495,12 +505,20 @@ class _Context:
                 continue
             cur = ds.cur[k]
             open_cost = self.popen[(did, k)][0]
+            cands = []
             for sig, poss, bsum, ckeys in pk.classes:
                 if open_cost.keys() <= sig:
                     continue
                 j = bisect_right(ckeys, cur)
                 if j >= len(ckeys):
                     continue
+                cands.append((-self.pair_val(did, k, poss[j]), len(cands), sig, poss, ckeys, j))
+            cands.sort(key=lambda c: c[:2])                # best single-upgrade value first
+            made = 0
+            per_pair = ITEMS_PER_PAIR if len(self.pairs) <= BIG_WORLD_PAIRS else 2
+            for _, _, sig, poss, ckeys, j in cands:
+                if made >= per_pair:
+                    break
                 order = list(range(j, len(ckeys)))
                 if k[0] != "plain":
                     r = bisect_right(ckeys, maxcur[k])
@@ -515,6 +533,7 @@ class _Context:
                         break
                 if got is None:
                     continue
+                made += 1
                 sig_key = (did, tuple(sorted(got.items())))
                 if sig_key in seen:
                     continue
@@ -532,6 +551,8 @@ class _Context:
             for key in self.slot_keys(did, bundle):
                 if key[0] != "plain":
                     by_slot.setdefault(key, []).append(n)
+
+        lastgain = {}
 
         def evaluate(n):
             did, bundle = items[n]
@@ -555,13 +576,18 @@ class _Context:
             cost = len(self.slot_keys(did, new) - used)
             if len(used) + cost > slots:
                 return None
+            lastgain[n] = gain
             return (gain * 1e9 if cost == 0 else gain / cost), new, cost
 
         heap = []
-        for n in range(len(items)):
-            ev = evaluate(n)
-            if ev:
-                heap.append((-ev[0], n))
+        for n, (did, bundle) in enumerate(items):          # cheap first estimate; the real check happens on pop
+            gain = 0
+            for k, pos in bundle.items():
+                gain += self.pair_val(did, k, pos)
+            if gain > 0:
+                lastgain[n] = gain
+                cost = len(self.slot_keys(did, bundle))
+                heap.append((-(gain / cost), n))
         heapq.heapify(heap)
         while heap and len(used) < slots:
             neg, n = heapq.heappop(heap)
@@ -577,9 +603,9 @@ class _Context:
             used |= opened
             for key in opened:
                 for m in by_slot.get(key, ()):
-                    e2 = evaluate(m)
-                    if e2:
-                        heapq.heappush(heap, (-e2[0], m))
+                    g = lastgain.get(m)
+                    if g:                                  # its slot is paid for now: bump it, it is re-checked on pop
+                        heapq.heappush(heap, (-g * 1e9, m))
 
         # rule 4: spare slots go to any set that closes an open exposure
         dead = set()
