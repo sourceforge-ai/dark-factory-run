@@ -65,7 +65,8 @@ class Advisories(DomainCase):
         st, body = self.advisory(aid="A1", severity=75, likelihood=120, day=3)
         self.assertEqual(st, 201)
         self.assertEqual(body, {"advisory": {"advisory_id": "A1", "ecosystem": "plain", "package": "libz", "ranges": R12, "severity": 75,
-                                             "likelihood": 120, "published_day": 3, "exploited_day": None}})
+                                             "likelihood": 120, "published_day": 3, "exploited_day": None,
+                                             "amended_day": None, "withdrawn_day": None}})
 
     def test_R17_package_need_not_be_released(self):
         self.assertEqual(self.advisory(package="never-released")[0], 201)
@@ -116,7 +117,8 @@ class Advisories(DomainCase):
         st, body = self.post("/advisories/A1/exploited", FEED, {"day": 9})
         self.assertEqual(st, 200)
         self.assertEqual(body["advisory"]["exploited_day"], 9)
-        self.assertEqual(set(body["advisory"]), {"advisory_id", "ecosystem", "package", "ranges", "severity", "likelihood", "published_day", "exploited_day"})
+        self.assertEqual(set(body["advisory"]), {"advisory_id", "ecosystem", "package", "ranges", "severity", "likelihood", "published_day", "exploited_day",
+                                                "amended_day", "withdrawn_day"})
         self.assertErr(self.post("/advisories/A1/exploited", FEED, {"day": 10}), 409, "already_exploited")
         self.assertEqual(self.ok(self.get("/advisories/A1", OPS))["advisory"]["exploited_day"], 9)
         self.assertErr(self.post("/advisories/NOPE/exploited", FEED, {"day": 10}), 404, "not_found")
@@ -500,7 +502,8 @@ class MoreReleasesAdvisories(DomainCase):
         self.advisory(aid="X:1", package="pkg-1", ranges=r, severity=100, likelihood=0, day=4)
         self.assertEqual(self.get("/advisories/X:1", OPS)[1], {"advisory": {
             "advisory_id": "X:1", "ecosystem": "plain", "package": "pkg-1", "ranges": r, "severity": 100, "likelihood": 0,
-            "published_day": 4, "exploited_day": None}})
+            "published_day": 4, "exploited_day": None,
+            "amended_day": None, "withdrawn_day": None}})
 
     def test_R24_get_advisory_roles(self):
         self.advisory()
@@ -517,7 +520,8 @@ class MoreReleasesAdvisories(DomainCase):
         self.advisory(ranges=r, severity=60, likelihood=7, day=2)
         self.assertEqual(self.post("/advisories/A1/exploited", FEED, {"day": 5}),
                          (200, {"advisory": {"advisory_id": "A1", "ecosystem": "plain", "package": "libz", "ranges": r, "severity": 60,
-                                             "likelihood": 7, "published_day": 2, "exploited_day": 5}}))
+                                             "likelihood": 7, "published_day": 2, "exploited_day": 5,
+                                             "amended_day": None, "withdrawn_day": None}}))
 
     def test_R25_second_flag_leaves_first_day(self):
         self.advisory()
