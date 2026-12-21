@@ -64,7 +64,7 @@ class Basics(ViaCase):
         (e,) = self.exposures()
         self.assertEqual(e["via"], ["libz"])
         self.assertEqual(set(e), {"deployment_id", "advisory_id", "ecosystem", "package", "version", "via", "opened_day", "fix_by",
-                                  "exploited", "overdue"})
+                                  "exploited", "overdue", "accepted_until"})
 
     def test_T3_a_top_level_package_reaches_itself(self):
         self.rel("libz", "1.0.0")
