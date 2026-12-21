@@ -7,6 +7,8 @@ State:
                      published_day, exploited_day}}
   "deployments" {id: {deployment_id, team_id, criticality, windows, packages: [{ecosystem, package,
                       version (as the latest scan wrote it)}] ordered by (ecosystem, package), last_scan_day}}
+  A release entry also carries "requires": [{"package", "range": {"introduced", "fixed"}}] as written ([] if none;
+  entries written before stage 3 have no key and read as []).
 Same-version lookups (`find_release`) use versions.parse keys, never text equality.
 Helpers for other items: pkey, find_release(state, eco, pkg, text), ecosystem_of(entry).
 """
@@ -54,6 +56,38 @@ def find_release(state, ecosystem, package, text):
     return None
 
 
+def requires_of(state, ecosystem, package, version_text):
+    """The requirements, as written, of the release that is the same version as version_text; [] when the
+    release has none or does not exist."""
+    rec = state.peek("releases", pkey(ecosystem, package))
+    if rec is None:
+        return []
+    try:
+        want = versions.parse(ecosystem, version_text)
+    except ValueError:
+        return []
+    for r in rec["versions"]:
+        if versions.parse(ecosystem, r["version"]) == want:
+            return [{"package": q["package"], "range": dict(q["range"])} for q in r.get("requires") or ()]
+    return []
+
+
+def _check_requires(eco, package, reqs):
+    if not isinstance(reqs, list) or len(reqs) > 10:
+        raise bad("requires must be a list of at most 10")
+    seen = set()
+    for q in reqs:
+        fields(q, {"package": _pkg, "range": lambda v: isinstance(v, dict)})
+        name = q["package"]
+        if name == package:
+            raise bad("a release cannot require its own package")
+        if name in seen:
+            raise bad("package required twice")
+        seen.add(name)
+        if versions.parse_range_in(eco, q["range"]) is None:
+            raise bad("invalid range")
+
+
 def _windows(w):
     return (isinstance(w, list) and len(w) > 0 and all(is_int(x) and 0 <= x <= 6 for x in w)
             and len(set(w)) == len(w))
@@ -62,8 +96,10 @@ def _windows(w):
 # releases ---------------------------------------------------------------------
 def validate_release(ctx, params, body):
     fields(body, {"package": _pkg, "version": lambda v: isinstance(v, str), "day": is_day},
-           {"ecosystem": _eco_ok})
+           {"ecosystem": _eco_ok, "requires": lambda v: isinstance(v, list)})
     check_version(eco_of(body), body["version"])
+    if "requires" in body:
+        _check_requires(eco_of(body), body["package"], body["requires"])
 
 
 def post_release(ctx, caller, params, body):
@@ -72,9 +108,11 @@ def post_release(ctx, caller, params, body):
     if find_release(st, eco, pkg, ver) is not None:
         raise conflict("already_released", "package and version already released")
     rec = st.get("releases", pkey(eco, pkg)) or {"ecosystem": eco, "package": pkg, "versions": []}
-    rec["versions"].append({"version": ver, "day": body["day"]})
+    reqs = body.get("requires", [])
+    rec["versions"].append({"version": ver, "day": body["day"], "requires": reqs})
     st.put("releases", pkey(eco, pkg), rec)
-    return 201, {"release": {"ecosystem": eco, "package": pkg, "version": ver, "day": body["day"]}}
+    return 201, {"release": {"ecosystem": eco, "package": pkg, "version": ver, "day": body["day"],
+                             "requires": reqs}}
 
 
 # advisories -------------------------------------------------------------------
