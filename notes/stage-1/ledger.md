@@ -61,3 +61,12 @@ D4  Stack: Python stdlib; planner may use the §14 policy as baseline then impro
 | W3 | R29-R31,R34,R35 (exposures, listing, summary) | implementer | implementer-2 | stage-1/app/exposures.py | W2 | not started | |
 | W4 | R3,R4,R32,R33,R36 (plans) | planner | test-writer | stage-1/app/planner.py | W3 | not started | |
 | W5 | R7,R8 (Dockerfile, RUN.md, ARCHITECTURE.md, full checks) | verifier | implementer-2 | stage-1/Dockerfile, RUN.md, ARCHITECTURE.md | W1 | not started | |
+
+## Additions from test-writer's independent list (merged)
+R43 Refused requests (422/404/409 other than success) never raise the highest accepted day; scan refused with unknown_release is atomic (nothing changes).
+R44 Unknown query parameter on GET /exposures -> 422 (decision D5).
+R45 Concurrent requests with the same idempotency key produce one effect; 50 concurrent duplicate release/plan/token claims give exactly one success.
+R46 Reset also clears idempotency records, replaced-token history and plans; day back to 0.
+R47 Id/package regex boundary cases (64 vs 65 chars, trailing newline rejected: use fullmatch, not $).
+R48 Tie-breaking and ordering by plain string compare ("A10" < "A2", uppercase before lowercase).
+D5 Unknown query parameter on GET /exposures: 422 validation_failed.
