@@ -1,0 +1,1 @@
+# H5 import tests: stage-3/tests/test_import_stage2.py (21 tests, ~7 s). Real stage-2 exports from frozen stage-2/. Validated on stage-3 copy + scratch requires/via patch: all pass except as_of-dependent tests (I4, I3 restart as_of check, I7).
