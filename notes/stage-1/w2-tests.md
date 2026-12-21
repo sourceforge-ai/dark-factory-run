@@ -1,0 +1,2 @@
+# W2 tests (verifier, run 3)
+stage-1/tests/test_domain.py (77 tests, R10-R15, R23-R28): versions/ranges/names, releases, advisories + exploited, scans, GET deployment, changes, stale_time on each endpoint, 404/403/422 order. Built from the run-2 domain tests (all passed against the run-2 service when adapted with `python -m app` shim, 77/77) plus new grammar/range/stale cases. A few tests observe version comparison through GET /exposures (W3). Run: cd stage-1 && python -m unittest tests.test_domain
