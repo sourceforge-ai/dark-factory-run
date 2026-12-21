@@ -4,7 +4,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote
 
-from . import admin
+from . import admin, dashboard
 from .api import ApiError, bad, is_day
 from .domain import ROUTES
 from .store import Journal, State, export_doc, parse_export
@@ -81,6 +81,8 @@ class Service:
     def handle(self, method, target, auth, key, raw):
         path, _, qs = target.partition("?")
         try:
+            if path == "/dashboard" and method == "GET":
+                return dashboard.get_page()
             if path == "/health" and method == "GET":
                 return 200, {"status": "ok"}
             if path.startswith("/_test/"):
@@ -206,10 +208,11 @@ def make_handler(service):
                                               self.headers.get("Idempotency-Key"), raw)
             except Exception:
                 status, body = err(500, "internal", "internal error")
-            data = b"" if body is None else json.dumps(body).encode()
+            html = isinstance(body, bytes)
+            data = body if html else b"" if body is None else json.dumps(body).encode()
             self.send_response(status)
             if body is not None:
-                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Type", "text/html; charset=utf-8" if html else "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)

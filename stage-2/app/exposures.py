@@ -51,7 +51,8 @@ class _Cache:
             self.by_dep.setdefault(e["deployment_id"], set()).add(e["advisory_id"])
             self.keys.append((e["deployment_id"], e["advisory_id"]))
         self.keys.sort()
-        self.parsed = {}      # advisory_id -> parsed ranges
+        self.parsed = {}      # advisory_id -> parsed ranges (keys in the advisory's ecosystem)
+        self.adv_eco = {}     # advisory_id -> ecosystem
         self.by_pkg = {}      # package -> [(advisory_id, severity, parsed ranges)]
         self.adv_ver = None
         self.contrib = {}
@@ -84,10 +85,12 @@ def cache(state):
     if c.adv_ver != av:
         by_pkg = {}
         for aid, adv in state.items("advisories"):
+            eco = adv.get("ecosystem", "plain")
             p = c.parsed.get(aid)
             if p is None:
-                p = c.parsed[aid] = [r for r in map(versions.parse_range, adv["ranges"]) if r]
-            by_pkg.setdefault(adv["package"], []).append((aid, adv["severity"], p))
+                p = c.parsed[aid] = [r for r in (versions.parse_range_in(eco, x) for x in adv["ranges"]) if r]
+            by_pkg.setdefault((eco, adv["package"]), []).append((aid, adv["severity"], p))
+            c.adv_eco[aid] = eco
         c.by_pkg, c.adv_ver = by_pkg, av
     return c
 
@@ -96,9 +99,10 @@ def _sync_deployment(state, c, dep_id, day):
     dep = state.peek("deployments", dep_id)
     want = {}
     for p in (dep.get("packages") or ()) if dep else ():
-        cands = c.by_pkg.get(p["package"])
+        eco = p.get("ecosystem", "plain")
+        cands = c.by_pkg.get((eco, p["package"]))
         if cands:
-            ver = versions.parse(p["version"])
+            ver = versions.parse(eco, p["version"])
             for aid, sev, rs in cands:
                 if versions.in_any(ver, rs):
                     want[aid] = (p, sev)
@@ -110,11 +114,12 @@ def _sync_deployment(state, c, dep_id, day):
         k = key(dep_id, aid)
         old = state.peek(COLL, k) if aid in have else None
         if old is None:
-            state.put(COLL, k, {"deployment_id": dep_id, "advisory_id": aid, "package": p["package"],
+            state.put(COLL, k, {"deployment_id": dep_id, "advisory_id": aid,
+                                "ecosystem": p.get("ecosystem", "plain"), "package": p["package"],
                                 "version": p["version"], "opened_day": day, "fix_by": fix_by(day, sev)})
             c.add(dep_id, aid)
-        elif old["version"] != p["version"] or old["package"] != p["package"]:
-            state.put(COLL, k, dict(old, package=p["package"], version=p["version"]))
+        elif old["version"] != p["version"]:
+            state.put(COLL, k, dict(old, version=p["version"]))
     c.dirty.add(dep_id)
 
 
@@ -129,7 +134,9 @@ def on_change(state, day, deployment_id=None, advisory_id=None):
     elif advisory_id is not None:
         adv = state.peek("advisories", advisory_id)
         for dep_id, dep in state.items("deployments"):
-            if any(p["package"] == adv["package"] for p in dep.get("packages") or ()):
+            eco = adv.get("ecosystem", "plain")
+            if any(p["package"] == adv["package"] and p.get("ecosystem", "plain") == eco
+                   for p in dep.get("packages") or ()):
                 _sync_deployment(state, c, dep_id, day)
     else:
         for dep_id in state.keys("deployments"):
@@ -140,12 +147,12 @@ def on_change(state, day, deployment_id=None, advisory_id=None):
 def _view(state, e, today):
     adv = state.peek("advisories", e["advisory_id"])
     return {"deployment_id": e["deployment_id"], "advisory_id": e["advisory_id"],
-            "package": e["package"], "version": e["version"], "opened_day": e["opened_day"],
+            "ecosystem": e.get("ecosystem", "plain"), "package": e["package"], "version": e["version"], "opened_day": e["opened_day"],
             "fix_by": e["fix_by"], "exploited": adv["exploited_day"] is not None,
             "overdue": today > e["fix_by"]}
 
 
-_PARAMS = {"deployment_id", "limit", "after"}
+_PARAMS = {"deployment_id", "limit", "after", "ecosystem"}
 
 
 def validate_list(ctx, params, body):
@@ -153,6 +160,8 @@ def validate_list(ctx, params, body):
     for name, vals in q.items():
         if name not in _PARAMS or len(vals) != 1:
             raise bad("bad query parameter %s" % name)
+    if "ecosystem" in q and q["ecosystem"][0] not in versions.ECOSYSTEMS:
+        raise bad("ecosystem must be one of plain, wren, heron, crane")
     if "limit" in q:
         v = q["limit"][0]
         if not re.fullmatch(r"[0-9]{1,6}", v) or not 1 <= int(v) <= 500:
@@ -174,8 +183,9 @@ def get_list(ctx, caller, params, body):
     limit = int(q["limit"][0]) if "limit" in q else 100
     after = tuple(q["after"][0].split("/")) if "after" in q else None
     c = cache(st)
+    eco = q["ecosystem"][0] if "ecosystem" in q else None
     if only is not None:
-        keys = sorted((only, a) for a in c.by_dep.get(only, ()))
+        keys = sorted((only, a) for a in c.by_dep.get(only, ()) if eco is None or c.adv_eco[a] == eco)
         i = bisect.bisect_right(keys, after) if after else 0
         sel = keys[i:i + limit + 1]
     else:
@@ -188,7 +198,7 @@ def get_list(ctx, caller, params, body):
         n = len(keys)
         while i < n and len(sel) <= limit:
             k = keys[i]
-            if mine is None or k[0] in mine:
+            if (mine is None or k[0] in mine) and (eco is None or c.adv_eco[k[1]] == eco):
                 sel.append(k)
             i += 1
     page = sel[:limit]

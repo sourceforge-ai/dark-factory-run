@@ -53,23 +53,14 @@ D2  Exposure identity is (deployment, advisory). While it keeps holding, opened_
 D3  Exposure open day = the request day of the advisory or scan that makes rule 2 start to hold.
 D4  Stack: Python stdlib; planner may use the §14 policy as baseline then improve (R36).
 
-## Work items
-| ID | Req | Builder | Test author | Files | depends-on | Status | Last commit |
-|---|---|---|---|---|---|---|---|
-| W1 | R7,R8,R9,R16-R22,R37-R42 (server, auth, order, reset, tokens, idempotency, journal, export/import) | implementer | test-writer | stage-1/app/server.py, store.py | - | tests done | a13aac2 (tests) |
-| W2 | R10-R15,R23-R28 (versions, releases, advisories, scans, deployments, changes) | implementer-2 | verifier | stage-1/app/domain.py, versions.py | W1 skeleton | not started | |
-| W3 | R29-R31,R34,R35 (exposures, listing, summary) | implementer | implementer-2 | stage-1/app/exposures.py | W2 | not started | |
-| W4 | R3,R4,R32,R33,R36 (plans) | planner | test-writer | stage-1/app/planner.py | W3 | not started | |
-| W5 | R7,R8 (Dockerfile, RUN.md, ARCHITECTURE.md, full checks) | verifier | implementer-2 | stage-1/Dockerfile, RUN.md, ARCHITECTURE.md | W1 | not started | |
-
-## Additions from test-writer's independent list (merged)
-R43 Refused requests (422/404/409 other than success) never raise the highest accepted day; scan refused with unknown_release is atomic (nothing changes).
-R44 Unknown query parameter on GET /exposures -> 422 (decision D5).
-R45 Concurrent requests with the same idempotency key produce one effect; 50 concurrent duplicate release/plan/token claims give exactly one success.
-R46 Reset also clears idempotency records, replaced-token history and plans; day back to 0.
-R47 Id/package regex boundary cases (64 vs 65 chars, trailing newline rejected: use fullmatch, not $).
-R48 Tie-breaking and ordering by plain string compare ("A10" < "A2", uppercase before lowercase).
-D5 Unknown query parameter on GET /exposures: 422 validation_failed.
+## Work items (acting seats: implementer-backup, implementer-2-backup, planner-backup, reviewer-backup)
+| ID | Req | Builder | Test author | Status | Last commit |
+|---|---|---|---|---|---|
+| W1 | server/auth/idempotency/journal/export | implementer-backup | test-writer | built, in integration branch; perf fix pending | implementer 94cacee |
+| W2 | releases/advisories/scans/deployments/changes | implementer-2-backup | verifier | ACCEPTED, merged main 11540fe | eb8f240 |
+| W3 | exposures/summary | implementer-backup | implementer-2-backup | built (902a8fe), perf fix pending (1 s limit under 50 concurrent) | 94cacee |
+| W4 | planner + POST /plans | planner-backup / implementer-backup (route) | test-writer | planner ACCEPTED main 11540fe; route in 94cacee | cb0b124 |
+| W5 | Dockerfile, RUN.md, checks | verifier | - | Dockerfile/RUN.md done; load FAIL 1.15-1.50 s | verifier 57e068e |
 
 ## Conventions from W1 tests (a13aac2)
 D6 Idempotency: responses produced before the key check (401, 403, path 404, body 422, key 422) are neither stored nor consume the key; responses after it (stale_time, state 404/409, 200/201) are stored and replayed. Valid key: printable ASCII 0x20-0x7E, 1..200 chars. Same key different body/path -> 409 idempotency_key_reuse.

@@ -8,7 +8,7 @@ The server checks token, role, path ids (deployment_id in "deployments", advisor
 "advisories", team-scoped), calls validate, then Idempotency-Key, stale_time, handler.
 """
 from .api import Route
-from . import admin, catalog as c, exposures, plans
+from . import admin, catalog as c, exposures, plans, yanks, freezes
 
 FEED, SCANNER, TEAM, OPS = "feed", "scanner", "team", "ops"
 
@@ -30,3 +30,5 @@ add("POST", "/tokens", {OPS}, admin.post_tokens, admin.validate_token, idempoten
 add("GET", "/exposures", {TEAM, OPS}, exposures.get_list, exposures.validate_list)
 add("GET", "/summary", {OPS}, exposures.get_summary)
 add("POST", "/plans", {OPS}, plans.post_plan, plans.validate_plan, idempotent=True, day=True)
+add("POST", "/yanks", {FEED}, yanks.post_yank, yanks.validate_yank, idempotent=True, day=True)
+add("POST", "/freezes", {TEAM, OPS}, freezes.post_freeze, freezes.validate_freeze, idempotent=True, day=True)
