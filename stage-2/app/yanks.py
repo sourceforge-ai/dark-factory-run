@@ -13,18 +13,9 @@ def _key(ecosystem, package, version_text):
 
 
 def _find_release(state, ecosystem, package, version_text):
-    """The version text as released, or None. Uses catalog.find_release (item B) when present."""
-    finder = getattr(catalog, "find_release", None)
-    if finder is not None:
-        return finder(state, ecosystem, package, version_text)
-    if ecosystem != "plain":
-        return None
-    known = state.peek("releases", package) or {}
-    want = versions.parse(ecosystem, version_text)
-    for text in known:
-        if versions.parse(ecosystem, text) == want:
-            return text
-    return None
+    """The version text as released, or None (catalog.find_release returns the release record)."""
+    rec = catalog.find_release(state, ecosystem, package, version_text)
+    return None if rec is None else rec["version"]
 
 
 def is_yanked(state, ecosystem, package, version_text):
