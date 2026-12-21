@@ -1,0 +1,5 @@
+# Verifier notes, stage 4 (K7)
+Checked main ee6716c: harness --stage 4 host (f573a39) and isolated (s4-iso2) pass; 180-day probe (checks/probe/load_probe4.py) in a --cpus 2 --memory 3g container; memory 1.35-1.7 GiB; export 32 MB 0.36 s, import 5.7 s; kill -9 restart identical (live, as_of, known).
+Numbers: plan alone 0.48 s (1000 slots, 180 days); one plan + 49 concurrent reads slowest 0.89 s; 50 distinct known summaries 0.30 s.
+Known risk: all writes and plans run under one lock. Several plans for different days at once (or many scans while a plan runs) queue behind each other, so with e.g. 3+ simultaneous 1000-slot plans at 180 days the last one waits >1 s. An 84-request stress mix (plan + 10 scans + 70 reads over 50 threads) peaked at 1.0-1.4 s. The spec's 50-in-flight reads plus one plan stays under 1 s.
+Environment: Windows ephemeral-port exhaustion makes back-to-back test modules flaky (run one module at a time, pause); isolated mode needs DOCKER_CONFIG pointing at an empty {} config (the WSL desktop.exe credential helper fails).
