@@ -17,7 +17,8 @@ better    The unit of choice is a (deployment, package) pair, because one upgrad
           (weight closed minus weight of exposures the version would newly open by landing
           inside another advisory's range, each counted until the deployment's next window,
           with the x5 overdue step and the x10 exploited factor), then it fills the slots with
-          the pairs of highest net gain. Pairs are independent and cost one slot each, so this
+          the pairs of highest net gain. Versions that are inside exactly the same advisories
+          have the same effect today, so it takes the oldest of them (the smallest move). Pairs are independent and cost one slot each, so this
           is optimal for the day.
 
 Both strategies make exactly min(slots, closable pairs) upgrades, each closing at least one
@@ -28,9 +29,6 @@ from bisect import bisect_right
 
 DEFAULT_STRATEGY = "better"
 MAX_SIGNATURES = 64          # bound on candidate versions per package for huge worlds
-TIE_NEWEST = True
-NEAREST = True
-NEW_FACTOR = 1
 HORIZON = 7                  # days a decision is valued over; None = until the next window
 WORK_BUDGET = 4000000        # rough inner-loop budget before the candidate set is trimmed
 
@@ -186,7 +184,7 @@ def plan_better(day, slots, deployments, exposures, releases, advisories):
                 w1 *= 10
             e = open_idx.get(i)
             if e is None:
-                costs[i] = w1 * g * NEW_FACTOR         # would be a new exposure: fix_by >= day + 7
+                costs[i] = w1 * g         # would be a new exposure: fix_by >= day + 7
             else:
                 over = max(0, min(g, day + g - 1 - max(e["fix_by"], day - 1)))
                 costs[i] = w1 * (g + 4 * over)
@@ -203,8 +201,8 @@ def plan_better(day, slots, deployments, exposures, releases, advisories):
             if all(i in s for i in open_idx):
                 continue                                # closes nothing on this pair
             net = w_open - sum(costs[i] for i in s)
-            if best is None or net > best[0] or (not TIE_NEWEST and net == best[0]):
-                v = members[bisect_right(members, (cur, ""))][1] if NEAREST else members[-1][1]
+            if best is None or net > best[0]:
+                v = members[bisect_right(members, (cur, ""))][1]   # least move among equals
                 best = (net, v)
         if best is not None:
             scored.append((-best[0], did, pkg, best[1]))
