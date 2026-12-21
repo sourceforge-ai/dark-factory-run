@@ -24,3 +24,6 @@ tests/test_planner.py asserts strictly rules 3 and 4 (every upgrade closes at le
 - `exposures` {deployment_id + "\x00" + advisory_id: {deployment_id, advisory_id, package, version, opened_day, fix_by}}; `exploited`/`overdue` are derived on read. Exposure identity is (deployment, advisory): a version change that stays in range keeps opened_day/fix_by (decision D2).
 - `plans` {str(day): {day, slots, upgrades}}, written once at planning time and never recomputed.
 - Idempotency records live in `State.idem`, not in a collection; they are journaled with the request and exported.
+
+### Planner (item C; notes/stage-2/C.md)
+`app/planner.py` `plan(day, slots, deployments, exposures, releases, advisories, yanked, frozen)`, pure, packages keyed (ecosystem, name), versions in ecosystem order. Slots: plain upgrade = 1 slot; wren/heron/crane (package, version) = 1 slot for any number of deployments. `PLANNER_STRATEGY=baseline|better`. better = greedy slot opening by marginal net gain (weight closed minus weight newly opened, 7-day horizon) with a version class representative every deployment can reach; also compared with the baseline's plan. Quarter loss lower than baseline on average at every slot level (-0.9% .. -5.3%), worse on 4 of 60 runs by <=0.75%. Largest world plans in <0.5 s. `plans.py` only builds the inputs.
