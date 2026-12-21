@@ -5,7 +5,7 @@ import json
 import os
 
 FORMAT = "exposure-export"
-VERSION = 2          # stage 2; version 1 documents come from the stage-1 service (see migrate.py)
+VERSION = 3          # stage 3; versions 1 and 2 are stage-1 and stage-2 exports (see migrate.py)
 
 
 class State:
@@ -125,7 +125,7 @@ def parse_export(doc):
         if not isinstance(doc, dict) or set(doc) != {"format", "version", "snapshot", "checksum"}:
             return None
         version = doc["version"]
-        if doc["format"] != FORMAT or isinstance(version, bool) or version not in (1, VERSION):
+        if doc["format"] != FORMAT or isinstance(version, bool) or version not in (1, 2, VERSION):
             return None
         snap = doc["snapshot"]
         if not isinstance(snap, dict) or set(snap) != {"data", "day", "idem"}:
@@ -142,9 +142,11 @@ def parse_export(doc):
         for e in snap["idem"]:
             if not isinstance(e, list) or len(e) != 5:
                 return None
-        if version == 1:
+        if version < VERSION:
             from . import migrate
-            snap = migrate.from_stage1(snap)
+            if version == 1:
+                snap = migrate.from_stage1(snap)
+            snap = migrate.from_stage2(snap)
         return snap
     except RecursionError:
         return None

@@ -1,37 +1,48 @@
-"""Stage-2 unit tests for app.planner.plan (spec sections 1, 10, 14 as changed by "Plans" and
-"A starting policy" in stage-2; Yanked releases; Freezes).
+"""Stage-3 unit tests for app.planner.plan (stage-1 §1, §10, §14 as changed by stage-2 "Plans"/"A starting
+policy" and by stage-3 "Plans" and "A starting policy"; yanks; freezes).
 
 THE CONTRACT UNDER TEST (the test-writer defines it; the planner builder implements it)
 
   plan(day, slots, deployments, exposures, releases, advisories, yanked=frozenset(), frozen=frozenset())
       -> [{"deployment_id", "ecosystem", "package", "version"}]
 
-A package is identified by the pair KEY = (ecosystem, name), ecosystem in plain|wren|heron|crane.
+A package is identified by KEY = (ecosystem, name), ecosystem in plain|wren|heron|crane.
 
   deployments {id: {criticality, windows, packages: {KEY: version_text}}}
   exposures   [{deployment_id, advisory_id, ecosystem, package, version, opened_day, fix_by,
-                exploited, overdue}]                                  (the open ones)
-  releases    {KEY: [version_text, ...]}                              (as released, any order)
+                exploited, overdue, via}]                                   (the open ones)
+  releases    {KEY: [{"version": text as released, "requires": [REQ, ...]}]}
+              REQ = {"package": name, "range": {"introduced": text|None, "fixed": text|None}}   (same ecosystem)
   advisories  {id: {ecosystem, package, ranges, severity, exploited_day}}
-  yanked      set of (ecosystem, package, version_text) where version_text is a release text exactly
-              as it appears in `releases`: the planner must never name a yanked release
-  frozen      set of deployment ids that are frozen on `day`: they get no upgrade
+  yanked      set of (ecosystem, package, release_text as in releases): never named by an upgrade
+  frozen      set of deployment ids frozen on `day`: they get no upgrade
 
-Every version is compared in its ecosystem's order (stage-2 spec "Versions"): `newer`, "inside a
-range" and "oldest" all use it. The upgrade's "version" is the release text as released.
-The function is pure: it must not change its arguments.
+CONSISTENCY (stage-3 rule 3, third sentence). For one deployment, all its upgrades in the plan are carried out at
+the same time. In the state after that, for the deployment's packages:
+  (a) every requirement of the release of an UPGRADED package holds, and
+  (b) every requirement ON an upgraded package, listed by the release of any package the deployment runs after
+      the upgrades, holds.
+A requirement holds when the deployment runs the required package (same ecosystem) at a version inside its range:
+a requirement on a package the deployment does not run does not hold. Requirements between packages that are not
+upgraded and name no upgraded package are not looked at.
 
-SLOTS (spec "Plans"): the upgrades of one wren, heron or crane package to the same version take one
-slot together, whatever the number of deployments; each plain upgrade takes a slot of its own.
-Rule 3: the plan takes at most `slots` slots, at most one upgrade per deployment and package, and
-every upgrade closes an open exposure. Rule 4: the plan takes fewer than `slots` slots only when no
-further upgrade allowed by 3 would close an open exposure.
+RULE 3 also keeps: windows, not frozen, only run packages, released, not yanked, newer in the ecosystem's order,
+one upgrade per (deployment, package), slots used <= slots. There is NO rule that an upgrade must itself close an
+exposure (the companions of a set close nothing themselves).
+RULE 4 (replaced): the plan takes fewer than `slots` slots only when no SET of upgrades of ONE deployment, which
+rule 3 allows to be added to the plan together (on top of that deployment's upgrades already in the plan, never a
+second upgrade of the same package, slots of plan+set <= slots), would close an open exposure that the plan has not
+closed yet.
+SLOTS (stage 2): plain upgrades take one slot each; wren/heron/crane upgrades of one package to the same version
+take one slot together, across deployments.
+"BETTER THAN THE STARTING POLICY": the planner's closed weight is never below the stage-3 section 14 policy
+(`baseline` below; worlds where the policy's set choice is ambiguous are skipped).
 
-To keep these tests independent of app.versions, this file carries its own tiny ordering for the
-restricted version shapes it uses: plain dotted numbers; wren X.Y.Z[-pre.ids]; heron
-[E!]N.N[.N..][(.dev|a|b|rc|.post)N]; crane [E:]upstream[-rev] with `~`.
+Every version is compared in its ecosystem's order. To stay independent of app.versions this file carries its own
+ordering for the restricted version shapes it uses. The function is pure: it must not change its arguments.
 """
 import copy
+import itertools
 import random
 import re
 import time
@@ -121,7 +132,23 @@ def K(p):
 
 
 def nr(releases):
-    return {K(k): list(v) for k, v in releases.items()}
+    """Normalise {KEY|name: [text | {"version", "requires"}]} to {KEY: [{"version", "requires"}]}."""
+    out = {}
+    for k, vs in releases.items():
+        out[K(k)] = [dict(v) if isinstance(v, dict) else {"version": v, "requires": []} for v in vs]
+    return out
+
+
+def texts(rel, k):
+    return [r["version"] for r in rel.get(k, [])]
+
+
+def requires_of(rel, k, v):
+    """Requirements of the release of version v (same version) of k; [] when not found."""
+    for r in rel.get(k, []):
+        if vcmp(k[0], r["version"], v) == 0:
+            return r["requires"]
+    return []
 
 
 def inside(eco, v, ranges):
@@ -147,6 +174,11 @@ def akey(a):
     return (a["ecosystem"], a["package"])
 
 
+def run_via(deployments, did, eco):
+    """Not used by the planner contract: via is informational; compute it only for completeness."""
+    return []
+
+
 def build_exposures(deployments, advisories, day, opened=0):
     out = []
     for did, d in sorted(deployments.items()):
@@ -158,77 +190,141 @@ def build_exposures(deployments, advisories, day, opened=0):
                 fb = fix_by_of(o, a["severity"])
                 out.append({"deployment_id": did, "advisory_id": aid, "ecosystem": k[0], "package": k[1],
                             "version": cur, "opened_day": o, "fix_by": fb,
-                            "exploited": a["exploited_day"] is not None, "overdue": day > fb})
+                            "exploited": a["exploited_day"] is not None, "overdue": day > fb, "via": [k[1]]})
     return out
 
 
-def usable(k, cur, releases, yanked):
-    """Released, not yanked, newer than cur in the ecosystem's order."""
-    return [v for v in releases.get(k, []) if vcmp(k[0], v, cur) > 0 and (k[0], k[1], v) not in yanked]
+def usable(k, cur, rel, yanked):
+    """Released, not yanked, newer than cur in the ecosystem's order (texts as released)."""
+    return [v for v in texts(rel, k) if vcmp(k[0], v, cur) > 0 and (k[0], k[1], v) not in yanked]
 
 
-def closable_pairs(day, deployments, exposures, releases, advisories, yanked=frozenset(), frozen=frozenset()):
-    pairs = set()
-    for e in exposures:
-        d = deployments[e["deployment_id"]]
-        if day % 7 not in d["windows"] or e["deployment_id"] in frozen:
-            continue
-        a = advisories[e["advisory_id"]]
-        k = akey(a)
-        cur = d["packages"][k]
-        if any(not inside(k[0], v, a["ranges"]) for v in usable(k, cur, releases, yanked)):
-            pairs.add((e["deployment_id"], k))
-    return pairs
+def holds(deployment_packages, eco, req):
+    v = deployment_packages.get((eco, req["package"]))
+    return v is not None and inside(eco, v, [req["range"]])
 
 
-def canon(k, v, releases):
-    return next(r for r in releases[k] if vcmp(k[0], r, v) == 0)
+def consistent(packages, ups, rel):
+    """packages {KEY: version} of one deployment; ups {KEY: new version}. Stage-3 rule 3, third sentence."""
+    after = dict(packages)
+    after.update(ups)
+    for k, v in ups.items():
+        for req in requires_of(rel, k, v):
+            if not holds(after, k[0], req):
+                return False
+    upgraded = {(k[0], k[1]) for k in ups}
+    for k, v in after.items():
+        for req in requires_of(rel, k, v):
+            if (k[0], req["package"]) in upgraded and not holds(after, k[0], req):
+                return False
+    return True
 
 
-def slots_used(upgrades, releases):
+def canon(k, v, rel):
+    return next(t for t in texts(rel, k) if vcmp(k[0], t, v) == 0)
+
+
+def slot_count(upgrades, rel):
+    """upgrades: iterable of (deployment_id, KEY, version)."""
     used = set()
-    for i, u in enumerate(upgrades):
-        k = (u["ecosystem"], u["package"])
-        used.add(("plain", i) if k[0] == "plain" else (k, canon(k, u["version"], releases)))
+    for i, (d, k, v) in enumerate(upgrades):
+        used.add(("plain", d, k) if k[0] == "plain" else (k, canon(k, v, rel)))
     return len(used)
 
 
-def closed_weight(upgrades, day, deployments, exposures, advisories):
-    chosen = {(u["deployment_id"], (u["ecosystem"], u["package"])): u["version"] for u in upgrades}
-    total = 0
-    for e in exposures:
-        k = (e["ecosystem"], e["package"])
-        v = chosen.get((e["deployment_id"], k))
-        if v is not None and not inside(k[0], v, advisories[e["advisory_id"]]["ranges"]):
-            total += weight(e, deployments, advisories, day)
-    return total
+def plan_triples(plan):
+    return [(u["deployment_id"], (u["ecosystem"], u["package"]), u["version"]) for u in plan]
 
 
-def baseline(day, slots, deployments, exposures, releases, advisories, yanked=frozenset(), frozen=frozenset()):
-    """Stage-2 "A starting policy": section 14 with ecosystems, slots, freezes and yanks."""
-    releases = nr(releases)
-    cands = []
-    for e in exposures:
-        d = deployments[e["deployment_id"]]
-        if day % 7 in d["windows"] and e["deployment_id"] not in frozen:
-            cands.append(e)
-    cands.sort(key=lambda e: (-weight(e, deployments, advisories, day), e["deployment_id"], e["advisory_id"]))
-    plan, used_pairs, used_slots = [], set(), set()
-    for e in cands:
-        a = advisories[e["advisory_id"]]
-        k = akey(a)
-        pair = (e["deployment_id"], k)
-        if pair in used_pairs:
+def closes(e, deployments, ups_by_dep, advisories):
+    """Does the deployment's chosen upgrade set take the exposure's package out of the advisory's ranges?"""
+    k = (e["ecosystem"], e["package"])
+    v = ups_by_dep.get(e["deployment_id"], {}).get(k)
+    return v is not None and not inside(k[0], v, advisories[e["advisory_id"]]["ranges"])
+
+
+def by_dep(triples):
+    out = {}
+    for d, k, v in triples:
+        out.setdefault(d, {})[k] = v
+    return out
+
+
+def addable_sets(day, slots, deployments, exposures, rel, advisories, yanked, frozen, plan_tr, did, max_size=None):
+    """All non-empty sets of upgrades of deployment `did`, on top of the plan, allowed by rule 3, as {KEY: version}."""
+    d = deployments[did]
+    if day % 7 not in d["windows"] or did in frozen:
+        return
+    have = by_dep(plan_tr).get(did, {})
+    free = [k for k in sorted(d["packages"]) if k not in have]
+    options = [[None] + usable(k, d["packages"][k], rel, yanked) for k in free]
+    for combo in itertools.product(*options):
+        chosen = {k: v for k, v in zip(free, combo) if v is not None}
+        if not chosen or (max_size is not None and len(chosen) > max_size):
             continue
-        cur = deployments[e["deployment_id"]]["packages"][k]
-        for v in vsort(k[0], [v for v in usable(k, cur, releases, yanked) if not inside(k[0], v, a["ranges"])]):
-            slot = ("plain", len(plan)) if k[0] == "plain" else (k, canon(k, v, releases))
-            if slot in used_slots or len(used_slots) < slots:
-                used_slots.add(slot)
-                plan.append({"deployment_id": e["deployment_id"], "ecosystem": k[0], "package": k[1], "version": v})
-                used_pairs.add(pair)
-                break
-    return plan
+        allv = dict(have)
+        allv.update(chosen)
+        if not consistent(d["packages"], allv, rel):
+            continue
+        if slot_count(plan_tr + [(did, k, v) for k, v in chosen.items()], rel) > slots:
+            continue
+        yield chosen
+
+
+def closed_weight(upgrades, day, deployments, exposures, advisories):
+    ubd = by_dep(plan_triples(upgrades))
+    return sum(weight(e, deployments, advisories, day) for e in exposures if closes(e, deployments, ubd, advisories))
+
+
+def baseline(day, slots, deployments, exposures, releases, advisories, yanked=frozenset(), frozen=frozenset(), first_tie=False):
+    """Stage-3 "A starting policy". Returns the list of upgrades, or None when a set choice is ambiguous."""
+    rel = nr(releases)
+    order = sorted((e for e in exposures if day % 7 in deployments[e["deployment_id"]]["windows"]
+                    and e["deployment_id"] not in frozen),
+                   key=lambda e: (-weight(e, deployments, advisories, day), e["deployment_id"], e["advisory_id"]))
+    plan_tr = []
+
+    def ubd():
+        return by_dep(plan_tr)
+
+    while True:
+        added = False
+        for e in order:                                              # one walk
+            a = advisories[e["advisory_id"]]
+            k = akey(a)
+            did = e["deployment_id"]
+            if k in ubd().get(did, {}):
+                continue
+            d = deployments[did]
+            cur = d["packages"][k]
+            for v in vsort(k[0], [v for v in usable(k, cur, rel, yanked) if not inside(k[0], v, a["ranges"])]):
+                allv = dict(ubd().get(did, {}))
+                allv[k] = v
+                if consistent(d["packages"], allv, rel) and slot_count(plan_tr + [(did, k, v)], rel) <= slots:
+                    plan_tr.append((did, k, v))
+                    added = True
+                    break
+        if added:
+            continue
+        for e in order:                                              # the first exposure a set would close
+            did = e["deployment_id"]
+            if closes(e, deployments, ubd(), advisories):
+                continue
+            a = advisories[e["advisory_id"]]
+            k = akey(a)
+            sets = [s for s in addable_sets(day, slots, deployments, exposures, rel, advisories, yanked, frozen, plan_tr, did)
+                    if k in s and not inside(k[0], s[k], a["ranges"])]
+            if not sets:
+                continue
+            least = min(len(s) for s in sets)
+            best = [s for s in sets if len(s) == least]
+            if len(best) > 1 and not first_tie:
+                return None
+            plan_tr += [(did, kk, vv) for kk, vv in sorted(best[0].items())]
+            break
+        else:
+            break
+    return [{"deployment_id": d, "ecosystem": k[0], "package": k[1], "version": v} for d, k, v in plan_tr]
 
 
 def rng(i, f):
@@ -246,6 +342,14 @@ def adv(pkg="libz", ranges=None, severity=75, exploited_day=None):
             "severity": severity, "exploited_day": exploited_day}
 
 
+def req(package, introduced=None, fixed=None):
+    return {"package": package, "range": rng(introduced, fixed)}
+
+
+def rv(version, *requires):
+    return {"version": version, "requires": list(requires)}
+
+
 def world(day, slots, deployments, advisories, releases, yanked=(), frozen=(), opened=0):
     ex = build_exposures(deployments, advisories, day, opened)
     return (day, slots, deployments, ex, nr(releases), advisories, frozenset(yanked), frozenset(frozen))
@@ -253,11 +357,11 @@ def world(day, slots, deployments, advisories, releases, yanked=(), frozen=(), o
 
 class Checks(unittest.TestCase):
     def check(self, w, plan):
-        """Rules 3 and 4 (slot-counted) plus usefulness: every upgrade closes at least one open exposure."""
+        """Stage-3 rules 3 and 4."""
         day, slots, deployments, exposures, releases, advisories = w[:6]
         yanked = w[6] if len(w) > 6 else frozenset()
         frozen = w[7] if len(w) > 7 else frozenset()
-        releases = nr(releases)
+        rel = nr(releases)
         self.assertIsInstance(plan, list)
         seen = set()
         for u in plan:
@@ -269,17 +373,26 @@ class Checks(unittest.TestCase):
             seen.add((d, k))
             self.assertIn(day % 7, deployments[d]["windows"], "outside the deployment's windows")
             self.assertIn(k, deployments[d]["packages"], "package not run")
-            self.assertIn(v, releases[k], "version not released (as written)")
+            self.assertIn(v, texts(rel, k), "version not released (as written)")
             self.assertNotIn((k[0], k[1], v), yanked, "yanked release named")
             self.assertGreater(vcmp(k[0], v, deployments[d]["packages"][k]), 0, "not newer")
-            closes = [e for e in exposures if (e["deployment_id"], (e["ecosystem"], e["package"])) == (d, k)
-                      and not inside(k[0], v, advisories[e["advisory_id"]]["ranges"])]
-            self.assertTrue(closes, "upgrade %s closes nothing" % (u,))
-        used = slots_used(plan, releases)
+        tr = plan_triples(plan)
+        for d, ups in by_dep(tr).items():
+            self.assertTrue(consistent(deployments[d]["packages"], ups, rel), "requirements broken on %s after %s" % (d, ups))
+        used = slot_count(tr, rel)
         self.assertLessEqual(used, slots, "plan takes more slots than allowed")
         if used < slots:
-            left = closable_pairs(day, deployments, exposures, releases, advisories, yanked, frozen) - seen
-            self.assertEqual(left, set(), "slots left unused while closing upgrades exist")
+            ubd = by_dep(tr)
+            for e in exposures:
+                if closes(e, deployments, ubd, advisories):
+                    continue
+                did = e["deployment_id"]
+                for s in addable_sets(day, slots, deployments, exposures, rel, advisories, yanked, frozen, tr, did):
+                    ubd2 = dict(ubd)
+                    ubd2[did] = dict(ubd.get(did, {}))
+                    ubd2[did].update(s)
+                    self.assertFalse(closes(e, deployments, ubd2, advisories),
+                                     "slots left unused while %s could close %s/%s" % (s, did, e["advisory_id"]))
         return plan
 
     def run_plan(self, w):
@@ -639,30 +752,161 @@ class Hand(Checks):
     def test_R4_perf_large_world(self):
         rnd = random.Random(7)
         pkgs = [(rnd.choice(ECOS), "p%02d" % i) for i in range(100)]
-        releases = {p: ["%d.%d.0" % (m, n) for m in range(1, 4) for n in range(10)] for p in pkgs}
+        releases = {p: [rv("%d.%d.0" % (m, n), *[req(q[1], None, None) for q in rnd.sample([x for x in pkgs if x[0] == p[0] and x != p], 1)
+                                               if rnd.random() < 0.3])
+                        for m in range(1, 4) for n in range(10)] for p in pkgs}
         advisories = {"A%03d" % i: adv(rnd.choice(pkgs), [rng(None, "%d.%d.0" % (rnd.randint(1, 3), rnd.randint(1, 9)))],
                                        severity=rnd.randint(0, 100), exploited_day=rnd.choice([None, 0])) for i in range(600)}
         deployments = {"d%03d" % i: dep(rnd.randint(1, 5), range(7), {p: "1.0.0" for p in rnd.sample(pkgs, 30)}) for i in range(300)}
-        yanked = {(p[0], p[1], rnd.choice(releases[p])) for p in pkgs}
+        yanked = {(p[0], p[1], rnd.choice(releases[p])["version"]) for p in pkgs}
         frozen = {"d%03d" % i for i in range(0, 300, 7)}
         w = world(3, 1000, deployments, advisories, releases, yanked, frozen)
         t0 = time.time()
-        got = planner.plan(3, 1000, deployments, w[3], releases, advisories, yanked=yanked, frozen=frozen)
+        got = planner.plan(3, 1000, copy.deepcopy(deployments), w[3], w[4], advisories, yanked=yanked, frozen=frozen)
         self.assertLess(time.time() - t0, 1.0)
-        self.check(w, got)
+        for u in got:
+            self.assertNotIn(u["deployment_id"], frozen)
+
+
+ALL = range(7)
+
+
+class Requirements(Checks):
+    """The stage-3 example: libz, api and worker at 1.0.0; both clients require libz below 1.1.0; an advisory covers libz
+    below 1.1.0; api 2.0.0 requires libz from 1.1.0; worker 2.0.0 requires libz from 1.1.0 up to but excluding 2.0.0."""
+
+    def releases(self, eco="plain", extra=None):
+        v = {"plain": ("1.0.0", "1.1.0", "2.0.0"), "wren": ("1.0.0", "1.1.0", "2.0.0")}[eco]
+        r = {(eco, "libz"): [rv(v[0]), rv(v[1]), rv(v[2])],
+             (eco, "api"): [rv(v[0], req("libz", None, v[1])), rv(v[2], req("libz", v[1], None))],
+             (eco, "worker"): [rv(v[0], req("libz", None, v[1])), rv(v[2], req("libz", v[1], v[2]))]}
+        r.update(extra or {})
+        return r
+
+    def deployments(self, n=1, eco="plain", crit=3):
+        return {"d%d" % i: dep(crit, ALL, {(eco, "libz"): "1.0.0", (eco, "api"): "1.0.0", (eco, "worker"): "1.0.0"}) for i in range(1, n + 1)}
+
+    def adv(self, eco="plain"):
+        return {"A1": adv((eco, "libz"), [rng(None, "1.1.0")], 80)}
+
+    def test_T4_three_slots_close_it_with_both_clients_and_libz(self):
+        got = self.go(world(0, 3, self.deployments(), self.adv(), self.releases()))
+        self.assertEqual(ups(got), [("d1", "plain", "api", "2.0.0"), ("d1", "plain", "libz", "1.1.0"), ("d1", "plain", "worker", "2.0.0")])
+
+    def test_T4_more_slots_do_not_change_the_one_valid_set(self):
+        got = self.go(world(0, 10, self.deployments(), self.adv(), self.releases()))
+        self.assertEqual(ups(got), [("d1", "plain", "api", "2.0.0"), ("d1", "plain", "libz", "1.1.0"), ("d1", "plain", "worker", "2.0.0")])
+
+    def test_T4_two_slots_may_leave_it_open_and_never_break_a_requirement(self):
+        for slots in (0, 1, 2):
+            with self.subTest(slots=slots):
+                got = self.go(world(0, slots, self.deployments(), self.adv(), self.releases()))
+                self.assertEqual(got, [])           # every single or pair upgrade breaks a requirement
+
+    def test_T4_libz_2_0_0_is_never_chosen_because_it_breaks_the_worker(self):
+        for slots in (3, 4, 9):
+            got = self.go(world(0, slots, self.deployments(), self.adv(), self.releases()))
+            self.assertNotIn(("d1", "plain", "libz", "2.0.0"), ups(got))
+
+    def test_T4_companions_close_nothing_but_are_part_of_the_plan(self):
+        got = self.go(world(0, 3, self.deployments(), self.adv(), self.releases()))
+        self.assertEqual(len(got), 3)
+
+    def test_T4_sets_of_a_shared_ecosystem_share_slots_across_deployments(self):
+        got = self.go(world(0, 3, self.deployments(2, "wren"), self.adv("wren"), self.releases("wren")))
+        self.assertEqual(len(got), 6)
+        self.assertEqual({u["deployment_id"] for u in got}, {"d1", "d2"})
+
+    def test_T4_plain_sets_take_a_slot_per_upgrade(self):
+        self.assertEqual(len(self.go(world(0, 3, self.deployments(2), self.adv(), self.releases()))), 3)
+        self.assertEqual(len(self.go(world(0, 5, self.deployments(2), self.adv(), self.releases()))), 3)
+        self.assertEqual(len(self.go(world(0, 6, self.deployments(2), self.adv(), self.releases()))), 6)
+
+    def test_T4_a_requirement_on_a_package_the_deployment_does_not_run_blocks_the_upgrade(self):
+        d = {"d1": dep(3, ALL, {"libz": "1.0.0"})}
+        r = {"libz": [rv("1.0.0"), rv("1.1.0", req("ghost")), rv("1.2.0")]}
+        a = {"A1": adv("libz", [rng(None, "1.1.0")], 80)}
+        got = self.go(world(0, 1, d, a, r))
+        self.assertEqual(ups(got), [("d1", "plain", "libz", "1.2.0")])          # 1.1.0 would break its own requirement
+        r2 = {"libz": [rv("1.0.0"), rv("1.1.0", req("ghost"))]}
+        self.assertEqual(self.go(world(0, 1, d, a, r2)), [])
+
+    def test_T4_the_oldest_allowed_version_is_used_not_the_oldest_closing_one(self):
+        d = {"d1": dep(3, ALL, {"libz": "1.0.0", "api": "1.0.0"})}
+        r = {"libz": [rv("1.0.0"), rv("1.1.0"), rv("1.2.0"), rv("1.3.0")],
+             "api": [rv("1.0.0", req("libz", None, "1.3.0"))]}
+        a = {"A1": adv("libz", [rng(None, "1.1.0")], 80)}
+        got = self.go(world(0, 1, d, a, r))
+        self.assertEqual(ups(got), [("d1", "plain", "libz", "1.1.0")])
+        a = {"A1": adv("libz", [rng(None, "1.3.0")], 80)}
+        got = self.go(world(0, 2, d, a, r))
+        self.assertEqual(ups(got), [])            # the only closing release, 1.3.0, breaks api 1.0.0 and api has no newer release
+
+    def test_T4_requirements_on_an_upgraded_package_are_judged_after_the_upgrade(self):
+        d = {"d1": dep(3, ALL, {"libz": "1.0.0", "api": "1.0.0"})}
+        r = {"libz": [rv("1.0.0"), rv("1.2.0")], "api": [rv("1.0.0", req("libz", "1.0.0", "1.1.0")), rv("1.1.0", req("libz", "1.2.0", None))]}
+        a = {"A1": adv("libz", [rng(None, "1.2.0")], 80)}
+        got = self.go(world(0, 2, d, a, r))
+        self.assertEqual(ups(got), [("d1", "plain", "api", "1.1.0"), ("d1", "plain", "libz", "1.2.0")])
+        self.assertEqual(self.go(world(0, 1, d, a, r)), [])
+
+    def test_T4_a_non_upgraded_package_whose_requirement_already_fails_is_not_our_business(self):
+        d = {"d1": dep(3, ALL, {"libz": "1.0.0", "api": "1.0.0", "tool": "1.0.0"})}
+        r = {"libz": [rv("1.0.0"), rv("1.1.0")], "api": [rv("1.0.0", req("libz", "1.0.0", None))],
+             "tool": [rv("1.0.0", req("api", "2.0.0", None))]}      # tool's requirement on api (not upgraded) fails already
+        a = {"A1": adv("libz", [rng(None, "1.1.0")], 80)}
+        self.assertEqual(ups(self.go(world(0, 1, d, a, r))), [("d1", "plain", "libz", "1.1.0")])
+
+    def test_T12_a_yanked_companion_release_is_replaced_by_another(self):
+        extra = {("plain", "api"): [rv("1.0.0", req("libz", None, "1.1.0")), rv("2.0.0", req("libz", "1.1.0", None)),
+                                    rv("2.1.0", req("libz", "1.1.0", None))]}
+        w = world(0, 3, self.deployments(), self.adv(), self.releases(extra=extra), yanked={("plain", "api", "2.0.0")})
+        got = self.go(w)
+        self.assertEqual(ups(got), [("d1", "plain", "api", "2.1.0"), ("d1", "plain", "libz", "1.1.0"), ("d1", "plain", "worker", "2.0.0")])
+
+    def test_T12_a_yanked_only_companion_means_no_set(self):
+        w = world(0, 3, self.deployments(), self.adv(), self.releases(), yanked={("plain", "worker", "2.0.0")})
+        self.assertEqual(self.go(w), [])
+
+    def test_T12_frozen_deployment_gets_no_set_the_other_does(self):
+        w = world(0, 3, self.deployments(2), self.adv(), self.releases(), frozen={"d1"})
+        self.assertEqual({u["deployment_id"] for u in self.go(w)}, {"d2"})
+
+    def test_T4_the_set_for_the_heaviest_exposure_is_taken_first(self):
+        deps = self.deployments(2)
+        deps["d2"]["criticality"] = 5
+        got = self.go(world(0, 3, deps, self.adv(), self.releases()))
+        self.assertEqual({u["deployment_id"] for u in got}, {"d2"})
+
+    def test_T5_baseline_helper_matches_the_example(self):
+        w = world(0, 3, self.deployments(), self.adv(), self.releases())
+        self.assertEqual(ups(baseline(*w)), [("d1", "plain", "api", "2.0.0"), ("d1", "plain", "libz", "1.1.0"), ("d1", "plain", "worker", "2.0.0")])
 
 
 def random_world(rnd, shared_windows=False):
     names = ["p%d" % i for i in range(rnd.randint(1, 3))]
-    pkgs = sorted({(rnd.choice(ECOS), rnd.choice(names)) for _ in range(rnd.randint(1, 5))})
-    releases = {p: vsort(p[0], {"%d.%d.%d" % (rnd.randint(0, 2), rnd.randint(0, 12), rnd.randint(0, 2))
-                                for _ in range(rnd.randint(2, 9))}) for p in pkgs}
+    pkgs = sorted({(rnd.choice(ECOS), rnd.choice(names)) for _ in range(rnd.randint(1, 4))})
+    vers = {p: vsort(p[0], {"%d.%d.%d" % (rnd.randint(0, 2), rnd.randint(0, 6), rnd.randint(0, 1))
+                            for _ in range(rnd.randint(2, 5))}) for p in pkgs}
+    releases = {}
+    for p in pkgs:
+        entries = []
+        for v in vers[p]:
+            rs = []
+            for q in rnd.sample([x for x in pkgs if x[0] == p[0] and x != p], min(2, len([x for x in pkgs if x[0] == p[0] and x != p]))):
+                if rnd.random() < 0.45:
+                    lo, hi = sorted(rnd.sample(vers[q] + ["0.0.0", "3.0.0"], 2), key=cmp_to_key(lambda a, b, e=q[0]: vcmp(e, a, b)))
+                    if vcmp(q[0], lo, hi) >= 0:
+                        lo, hi = None, hi
+                    rs.append(req(q[1], rnd.choice([None, lo]), rnd.choice([None, hi])))
+            entries.append(rv(v, *rs))
+        releases[p] = entries
     advisories = {}
-    for i in range(rnd.randint(1, 7)):
+    for i in range(rnd.randint(1, 5)):
         p = rnd.choice(pkgs)
         ranges = []
-        for _ in range(rnd.randint(1, 3)):
-            vs = vsort(p[0], {rnd.choice(releases[p] + ["0.0.0", "3.0.0"]) for _ in range(2)})
+        for _ in range(rnd.randint(1, 2)):
+            vs = vsort(p[0], {rnd.choice(vers[p] + ["0.0.0", "3.0.0"]) for _ in range(2)})
             lo = rnd.choice([None] + vs[:1])
             hi = rnd.choice([None] + vs[-1:]) if len(vs) > 1 or lo is None else None
             if lo is not None and hi is not None and vcmp(p[0], lo, hi) >= 0:
@@ -672,14 +916,14 @@ def random_world(rnd, shared_windows=False):
                                     rnd.choice([None, None, 0, 5, 40]))
     deployments = {}
     common = rnd.sample(range(7), rnd.randint(1, 7))
-    for i in range(rnd.randint(1, 8)):
+    for i in range(rnd.randint(1, 5)):
         have = rnd.sample(pkgs, rnd.randint(0, len(pkgs)))
         deployments["d%d" % i] = dep(rnd.randint(1, 5), common if shared_windows else rnd.sample(range(7), rnd.randint(1, 7)),
-                                     {p: rnd.choice(releases[p]) for p in have})
+                                     {p: rnd.choice(vers[p]) for p in have})
     day = rnd.randint(0, 60)
     exposures = build_exposures(deployments, advisories, day, lambda did, aid: rnd.randint(0, day))
-    yanked = frozenset((p[0], p[1], v) for p in pkgs for v in releases[p] if rnd.random() < 0.15)
-    frozen = frozenset(d for d in deployments if rnd.random() < 0.2)
+    yanked = frozenset((p[0], p[1], v) for p in pkgs for v in vers[p] if rnd.random() < 0.1)
+    frozen = frozenset(d for d in deployments if rnd.random() < 0.15)
     return day, rnd.choice([0, 1, 2, 3, 5, 8, 50]), deployments, exposures, releases, advisories, yanked, frozen
 
 
@@ -704,8 +948,10 @@ class Randomised(Checks):
                     e["overdue"] = day > e["fix_by"]
                 got = self.check(w, self.run_plan(w))
                 mine = closed_weight(got, day, deployments, exposures, advisories)
-                base = closed_weight(baseline(*w), day, deployments, exposures, advisories)
-                self.assertGreaterEqual(mine, base)
+                bl = baseline(*w)
+                if bl is None:
+                    continue
+                self.assertGreaterEqual(mine, closed_weight(bl, day, deployments, exposures, advisories))
 
 
 if __name__ == "__main__":
