@@ -1,14 +1,57 @@
-"""W2: releases, advisories, scans, deployments, changes (spec sections 3, 6, 7, 8).
+"""W2/B: releases, advisories, scans, deployments, changes (spec sections 3, 6, 7, 8 + stage 2 ecosystems).
 
-State: collection "releases" {package: {version: day}}, "advisories" {id: advisory object},
-"deployments" {id: {deployment_id, team_id, criticality, windows, packages, last_scan_day}}.
+A package is (ecosystem, name); `pkey(ecosystem, name)` = "ecosystem/name" keys state collections.
+State:
+  "releases"  {pkey: {"ecosystem", "package", "versions": [{"version": text as released, "day"}]}}
+  "advisories" {id: {advisory_id, ecosystem, package, ranges (as published), severity, likelihood,
+                     published_day, exploited_day}}
+  "deployments" {id: {deployment_id, team_id, criticality, windows, packages: [{ecosystem, package,
+                      version (as the latest scan wrote it)}] ordered by (ecosystem, package), last_scan_day}}
+Same-version lookups (`find_release`) use versions.parse keys, never text equality.
+Helpers for other items: pkey, find_release(state, eco, pkg, text), ecosystem_of(entry).
 """
 from . import exposures, versions
 from .api import bad, conflict, fields, is_day, is_int, int_in, not_found
 
 _pkg = versions.valid_package
 _id = versions.valid_id
-_ver = lambda v: versions.parse(v) is not None
+ECOSYSTEMS = versions.ECOSYSTEMS
+
+
+def pkey(ecosystem, package):
+    return ecosystem + "/" + package
+
+
+def _eco_ok(v):
+    return isinstance(v, str) and v in ECOSYSTEMS
+
+
+def eco_of(body):
+    return body.get("ecosystem", "plain")
+
+
+def check_version(ecosystem, text):
+    """422 unless text is a version of the ecosystem (also non-strings and > 64 characters)."""
+    try:
+        return versions.parse(ecosystem, text)
+    except ValueError:
+        raise bad("not a %s version" % ecosystem)
+
+
+def find_release(state, ecosystem, package, text):
+    """The release record {ecosystem, package, version (as released), day} whose version is the same
+    version as `text` in the ecosystem, or None."""
+    rec = state.peek("releases", pkey(ecosystem, package))
+    if rec is None:
+        return None
+    try:
+        want = versions.parse(ecosystem, text)
+    except ValueError:
+        return None
+    for r in rec["versions"]:
+        if versions.parse(ecosystem, r["version"]) == want:
+            return {"ecosystem": ecosystem, "package": package, "version": r["version"], "day": r["day"]}
+    return None
 
 
 def _windows(w):
@@ -18,37 +61,39 @@ def _windows(w):
 
 # releases ---------------------------------------------------------------------
 def validate_release(ctx, params, body):
-    fields(body, {"package": _pkg, "version": _ver, "day": is_day})
+    fields(body, {"package": _pkg, "version": lambda v: isinstance(v, str), "day": is_day},
+           {"ecosystem": _eco_ok})
+    check_version(eco_of(body), body["version"])
 
 
 def post_release(ctx, caller, params, body):
     st = ctx.state
-    pkg, ver = body["package"], body["version"]
-    known = st.peek("releases", pkg) or {}
-    if ver in known:
+    eco, pkg, ver = eco_of(body), body["package"], body["version"]
+    if find_release(st, eco, pkg, ver) is not None:
         raise conflict("already_released", "package and version already released")
-    updated = dict(known)
-    updated[ver] = body["day"]
-    st.put("releases", pkg, updated)
-    return 201, {"release": {"package": pkg, "version": ver, "day": body["day"]}}
+    rec = st.get("releases", pkey(eco, pkg)) or {"ecosystem": eco, "package": pkg, "versions": []}
+    rec["versions"].append({"version": ver, "day": body["day"]})
+    st.put("releases", pkey(eco, pkg), rec)
+    return 201, {"release": {"ecosystem": eco, "package": pkg, "version": ver, "day": body["day"]}}
 
 
 # advisories -------------------------------------------------------------------
-def _ranges(v):
-    return isinstance(v, list) and 1 <= len(v) <= 10 and all(versions.parse_range(r) is not None for r in v)
-
-
 def validate_advisory(ctx, params, body):
-    fields(body, {"advisory_id": _id, "package": _pkg, "ranges": _ranges,
-                  "severity": int_in(0, 100), "likelihood": int_in(0, 1000), "day": is_day})
+    fields(body, {"advisory_id": _id, "package": _pkg, "ranges": lambda v: isinstance(v, list) and 1 <= len(v) <= 10,
+                  "severity": int_in(0, 100), "likelihood": int_in(0, 1000), "day": is_day},
+           {"ecosystem": _eco_ok})
+    eco = eco_of(body)
+    for r in body["ranges"]:
+        if versions.parse_range_in(eco, r) is None:
+            raise bad("invalid range")
 
 
 def post_advisory(ctx, caller, params, body):
     st = ctx.state
     if st.has("advisories", body["advisory_id"]):
         raise conflict("already_exists", "advisory exists")
-    adv = {"advisory_id": body["advisory_id"], "package": body["package"], "ranges": body["ranges"],
-           "severity": body["severity"], "likelihood": body["likelihood"],
+    adv = {"advisory_id": body["advisory_id"], "ecosystem": eco_of(body), "package": body["package"],
+           "ranges": body["ranges"], "severity": body["severity"], "likelihood": body["likelihood"],
            "published_day": body["day"], "exploited_day": None}
     st.put("advisories", adv["advisory_id"], adv)
     exposures.on_change(st, body["day"], advisory_id=adv["advisory_id"])
@@ -93,19 +138,16 @@ def get_deployment(ctx, caller, params, body):
     return 200, {"deployment": _view(rec)}
 
 
-def _entry(e):
-    try:
-        fields(e, {"package": _pkg, "version": _ver})
-    except Exception:
-        return False
-    return True
-
-
 def validate_scan(ctx, params, body):
-    fields(body, {"day": is_day, "packages": lambda v: isinstance(v, list) and all(_entry(e) for e in v)})
-    names = [e["package"] for e in body["packages"]]
-    if len(set(names)) != len(names):
-        raise bad("package listed twice")
+    fields(body, {"day": is_day, "packages": lambda v: isinstance(v, list)})
+    seen = set()
+    for e in body["packages"]:
+        fields(e, {"package": _pkg, "version": lambda v: isinstance(v, str)}, {"ecosystem": _eco_ok})
+        check_version(eco_of(e), e["version"])
+        k = (eco_of(e), e["package"])
+        if k in seen:
+            raise bad("package listed twice")
+        seen.add(k)
 
 
 def post_scan(ctx, caller, params, body):
@@ -114,10 +156,10 @@ def post_scan(ctx, caller, params, body):
     if rec is None:
         raise not_found("unknown deployment")
     for e in body["packages"]:
-        if e["version"] not in (st.peek("releases", e["package"]) or {}):
-            raise conflict("unknown_release", "%s %s is not released" % (e["package"], e["version"]))
-    rec["packages"] = sorted(({"package": e["package"], "version": e["version"]} for e in body["packages"]),
-                             key=lambda e: e["package"])
+        if find_release(st, eco_of(e), e["package"], e["version"]) is None:
+            raise conflict("unknown_release", "%s %s %s is not released" % (eco_of(e), e["package"], e["version"]))
+    rec["packages"] = sorted(({"ecosystem": eco_of(e), "package": e["package"], "version": e["version"]}
+                              for e in body["packages"]), key=lambda e: (e["ecosystem"], e["package"]))
     rec["last_scan_day"] = body["day"]
     st.put("deployments", rec["deployment_id"], rec)
     exposures.on_change(st, body["day"], deployment_id=rec["deployment_id"])
