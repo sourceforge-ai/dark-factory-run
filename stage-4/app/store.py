@@ -7,7 +7,7 @@ import os
 import zlib
 
 FORMAT = "exposure-export"
-VERSION = 3          # stage 3; versions 1 and 2 are stage-1 and stage-2 exports (see migrate.py)
+VERSION = 4          # stage 4; versions 1-3 are older exports (see migrate.py)
 SHARDS = 256         # a collection is exported as up to SHARDS compressed blobs (see State.export_text)
 CHUNK = 128          # idempotency records per compressed blob
 # The primary data stays readable JSON in an export (small); the bulky derived/history collections and the
@@ -241,7 +241,7 @@ def parse_export(doc):
         if not isinstance(doc, dict) or set(doc) != {"format", "version", "snapshot", "checksum"}:
             return None
         version = doc["version"]
-        if doc["format"] != FORMAT or isinstance(version, bool) or version not in (1, 2, VERSION):
+        if doc["format"] != FORMAT or isinstance(version, bool) or version not in (1, 2, 3, VERSION):
             return None
         snap = doc["snapshot"]
         if not isinstance(snap, dict) or set(snap) != {"data", "day", "idem"}:
@@ -265,7 +265,9 @@ def parse_export(doc):
             from . import migrate
             if version == 1:
                 snap = migrate.from_stage1(snap)
-            snap = migrate.from_stage2(snap)
+            if version < 3:
+                snap = migrate.from_stage2(snap)
+            snap = migrate.from_stage3(snap)
         return snap
     except RecursionError:
         return None
