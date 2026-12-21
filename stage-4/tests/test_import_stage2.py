@@ -48,7 +48,7 @@ class Stage2Server(Server):
         raise RuntimeError("stage-2 server not healthy in time")
 
 
-def strip(o, keys=("via", "requires")):
+def strip(o, keys=("via", "requires", "accepted_until")):
     if isinstance(o, dict):
         return {k: strip(v, keys) for k, v in o.items() if k not in keys}
     if isinstance(o, list):
@@ -196,7 +196,8 @@ class Import(ImportCase):
                 st, got = self.s3.request(method, path, token, body, key=key)
                 self.assertEqual(st, status)
                 self.assertEqual(got, resp)
-                self.assertFalse(contains_key(got, "requires") or contains_key(got, "via"))
+                self.assertFalse(contains_key(got, "requires") or contains_key(got, "via")
+                                 or contains_key(got, "accepted_until"))
 
     def test_I3_same_key_other_body_is_reuse(self):
         _, _, path, token, body, key, _, _ = next(r for r in self.rec if r[0] == "rel-z1")
