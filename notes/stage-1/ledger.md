@@ -56,8 +56,8 @@ D4  Stack: Python stdlib; planner may use the §14 policy as baseline then impro
 ## Work items
 | ID | Req | Builder | Test author | Files | depends-on | Status | Last commit |
 |---|---|---|---|---|---|---|---|
-| W1 | R7,R8,R9,R16-R22,R37-R42 (server, auth, order, reset, tokens, idempotency, journal, export/import) | implementer | test-writer | stage-1/app/server.py, store.py | - | not started | |
-| W2 | R10-R15,R23-R28 (versions, releases, advisories, scans, deployments, changes) | implementer-2 | implementer | stage-1/app/domain.py, versions.py | W1 skeleton | not started | |
+| W1 | R7,R8,R9,R16-R22,R37-R42 (server, auth, order, reset, tokens, idempotency, journal, export/import) | implementer | test-writer | stage-1/app/server.py, store.py | - | tests done | a13aac2 (tests) |
+| W2 | R10-R15,R23-R28 (versions, releases, advisories, scans, deployments, changes) | implementer-2 | verifier | stage-1/app/domain.py, versions.py | W1 skeleton | not started | |
 | W3 | R29-R31,R34,R35 (exposures, listing, summary) | implementer | implementer-2 | stage-1/app/exposures.py | W2 | not started | |
 | W4 | R3,R4,R32,R33,R36 (plans) | planner | test-writer | stage-1/app/planner.py | W3 | not started | |
 | W5 | R7,R8 (Dockerfile, RUN.md, ARCHITECTURE.md, full checks) | verifier | implementer-2 | stage-1/Dockerfile, RUN.md, ARCHITECTURE.md | W1 | not started | |
@@ -70,3 +70,10 @@ R46 Reset also clears idempotency records, replaced-token history and plans; day
 R47 Id/package regex boundary cases (64 vs 65 chars, trailing newline rejected: use fullmatch, not $).
 R48 Tie-breaking and ordering by plain string compare ("A10" < "A2", uppercase before lowercase).
 D5 Unknown query parameter on GET /exposures: 422 validation_failed.
+
+## Conventions from W1 tests (a13aac2)
+D6 Idempotency: responses produced before the key check (401, 403, path 404, body 422, key 422) are neither stored nor consume the key; responses after it (stale_time, state 404/409, 200/201) are stored and replayed. Valid key: printable ASCII 0x20-0x7E, 1..200 chars. Same key different body/path -> 409 idempotency_key_reuse.
+D7 Journal: $DATA_DIR/journal.log, one JSON object per line; torn/garbage last line ignored at start. Replay must not recompute plans (bounded restart).
+D8 Export carries a checksum; altered export -> 422, no change. JSON nested thousands deep -> 422. Path ids percent-decoded.
+D9 Entry `python -m app`, env PORT, DATA_DIR (default /data). Tests: cd stage-1; python -m unittest tests.test_http_infra.
+D10 W2 tests authored by verifier (implementer is on the critical path W1).
