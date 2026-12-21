@@ -29,3 +29,11 @@ D3 History kept as per-day change records (event-sourced), journal/export carry 
 | H4 plans with requirements and sets (T4,T5,T12) | planner-backup | test-writer | planner.py, plans.py | H1 |
 | H5 stage-2 import (T11,T13) | implementer-2-backup | test-writer | migrate.py, store.py | H1,H3 |
 | H6 Dockerfile/RUN.md, full checks, harness stage 3 | verifier | - | stage-3/ | all |
+
+## Additions from test-writer's list (accepted)
+T15 Plan upgrades need not close an exposure themselves (e.g. api/worker moves in the spec example): rule 3 only requires consistency; drop the stage-2 "every upgrade closes one" check in stage 3.
+T16 Rule 3 judged on the NEW release's `requires` against the post-upgrade state of the whole deployment; a requirement on a package the deployment does not run does not hold (release not allowed); already-failing requirements between non-upgraded packages are not our business; a non-upgraded package that requires an upgraded one must still have its requirement hold afterwards.
+T17 Rule 4's set = upgrades of ONE deployment on top of its upgrades already in the plan (no second upgrade of the same package), slot count of plan+set <= slots; "close" = closes an exposure the plan so far had not closed.
+T18 via per ecosystem (wren libz and crane libz are different nodes); a requirement naming a package that is not run adds nothing; a cycle with no top-level entry gives via []; a->b->a: neither top-level.
+T19 as_of parsing: same integer rule as `limit` (digits only decision D4: "01" and "+1" and " 1" rejected, only canonical decimal 0..highest accepted), bool/float/empty/repeated parameter 422; checked after limit and after; deployment as_of with no scan up to that day: packages [] and last_scan_day null.
+T20 After a stage-2 import, as_of below the imported highest day is 422 on all three endpoints, also after later requests.
