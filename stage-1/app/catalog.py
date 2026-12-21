@@ -51,7 +51,7 @@ def post_advisory(ctx, caller, params, body):
            "severity": body["severity"], "likelihood": body["likelihood"],
            "published_day": body["day"], "exploited_day": None}
     st.put("advisories", adv["advisory_id"], adv)
-    exposures.on_change(st, body["day"])
+    exposures.on_change(st, body["day"], advisory_id=adv["advisory_id"])
     return 201, {"advisory": adv}
 
 
@@ -68,7 +68,7 @@ def post_exploited(ctx, caller, params, body):
         raise conflict("already_exploited", "advisory already flagged")
     adv["exploited_day"] = body["day"]
     st.put("advisories", adv["advisory_id"], adv)
-    exposures.on_change(st, body["day"])
+    exposures.on_change(st, body["day"], advisory_id=adv["advisory_id"])
     return 200, {"advisory": adv}
 
 
@@ -120,7 +120,7 @@ def post_scan(ctx, caller, params, body):
                              key=lambda e: e["package"])
     rec["last_scan_day"] = body["day"]
     st.put("deployments", rec["deployment_id"], rec)
-    exposures.on_change(st, body["day"])
+    exposures.on_change(st, body["day"], deployment_id=rec["deployment_id"])
     return 200, {"deployment": _view(rec)}
 
 
@@ -139,5 +139,5 @@ def post_change(ctx, caller, params, body):
         if k in body:
             rec[k] = body[k]
     st.put("deployments", rec["deployment_id"], rec)
-    exposures.on_change(st, body["day"])
+    exposures.on_change(st, body["day"], deployment_id=rec["deployment_id"])
     return 200, {"deployment": _view(rec)}

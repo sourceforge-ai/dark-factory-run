@@ -5,6 +5,7 @@ opened_day, fix_by}. `exploited` and `overdue` are derived when read. Inputs (wr
 "deployments" (packages [{package, version}], criticality), "advisories" (package, ranges,
 severity, exploited_day).
 """
+import bisect
 import re
 
 from . import versions
@@ -37,37 +38,103 @@ def weight(criticality, severity, exploited_day, fix_by_day, day):
     return w
 
 
-def on_change(state, day):
-    """Bring "exposures" in line with advisories and what deployments run. Pairs still holding keep
-    opened_day/fix_by (version follows the deployment); new pairs open at `day`; pairs that stopped
-    holding are removed. Only changed records are written (journal stays small)."""
-    by_pkg = {}
-    for aid, adv in state.items("advisories"):
-        rs = [versions.parse_range(r) for r in adv["ranges"]]
-        by_pkg.setdefault(adv["package"], []).append((aid, adv["severity"], [r for r in rs if r]))
-    existing = {k: v for k, v in state.items(COLL)}
-    holding = set()
-    for dep_id, dep in state.items("deployments"):
-        for p in dep.get("packages") or ():
-            cands = by_pkg.get(p["package"])
-            if not cands:
-                continue
+class _Cache:
+    """Derived, rebuildable index over the "exposures" collection (never journaled).
+    keys: sorted [(deployment_id, advisory_id)]; by_dep: dep -> {advisory_id}; contrib: dep ->
+    (open, overdue, exploited, risk) on contrib_day; dirty: deps whose contribution is stale."""
+
+    def __init__(self, state):
+        self.epoch = state.epoch
+        self.keys = []
+        self.by_dep = {}
+        for _, e in state.items(COLL):
+            self.by_dep.setdefault(e["deployment_id"], set()).add(e["advisory_id"])
+            self.keys.append((e["deployment_id"], e["advisory_id"]))
+        self.keys.sort()
+        self.parsed = {}      # advisory_id -> parsed ranges
+        self.by_pkg = {}      # package -> [(advisory_id, severity, parsed ranges)]
+        self.adv_ver = None
+        self.contrib = {}
+        self.contrib_day = None
+        self.dirty = set(self.by_dep)
+        self.sum_adv_ver = None
+
+    def add(self, dep, adv):
+        self.by_dep.setdefault(dep, set()).add(adv)
+        bisect.insort(self.keys, (dep, adv))
+        self.dirty.add(dep)
+
+    def remove(self, dep, adv):
+        s = self.by_dep.get(dep)
+        if s is not None:
+            s.discard(adv)
+            if not s:
+                del self.by_dep[dep]
+        i = bisect.bisect_left(self.keys, (dep, adv))
+        if i < len(self.keys) and self.keys[i] == (dep, adv):
+            del self.keys[i]
+        self.dirty.add(dep)
+
+
+def cache(state):
+    c = getattr(state, "xc", None)
+    if c is None or c.epoch != state.epoch:
+        c = state.xc = _Cache(state)
+    av = state.ver.get("advisories", 0)
+    if c.adv_ver != av:
+        by_pkg = {}
+        for aid, adv in state.items("advisories"):
+            p = c.parsed.get(aid)
+            if p is None:
+                p = c.parsed[aid] = [r for r in map(versions.parse_range, adv["ranges"]) if r]
+            by_pkg.setdefault(adv["package"], []).append((aid, adv["severity"], p))
+        c.by_pkg, c.adv_ver = by_pkg, av
+    return c
+
+
+def _sync_deployment(state, c, dep_id, day):
+    dep = state.peek("deployments", dep_id)
+    want = {}
+    for p in (dep.get("packages") or ()) if dep else ():
+        cands = c.by_pkg.get(p["package"])
+        if cands:
             ver = versions.parse(p["version"])
             for aid, sev, rs in cands:
-                if not versions.in_any(ver, rs):
-                    continue
-                k = key(dep_id, aid)
-                holding.add(k)
-                old = existing.get(k)
-                if old is None:
-                    state.put(COLL, k, {"deployment_id": dep_id, "advisory_id": aid,
-                                        "package": p["package"], "version": p["version"],
-                                        "opened_day": day, "fix_by": fix_by(day, sev)})
-                elif old["version"] != p["version"] or old["package"] != p["package"]:
-                    state.put(COLL, k, dict(old, package=p["package"], version=p["version"]))
-    for k in existing:
-        if k not in holding:
-            state.delete(COLL, k)
+                if versions.in_any(ver, rs):
+                    want[aid] = (p, sev)
+    have = set(c.by_dep.get(dep_id, ()))
+    for aid in have - want.keys():
+        state.delete(COLL, key(dep_id, aid))
+        c.remove(dep_id, aid)
+    for aid, (p, sev) in want.items():
+        k = key(dep_id, aid)
+        old = state.peek(COLL, k) if aid in have else None
+        if old is None:
+            state.put(COLL, k, {"deployment_id": dep_id, "advisory_id": aid, "package": p["package"],
+                                "version": p["version"], "opened_day": day, "fix_by": fix_by(day, sev)})
+            c.add(dep_id, aid)
+        elif old["version"] != p["version"] or old["package"] != p["package"]:
+            state.put(COLL, k, dict(old, package=p["package"], version=p["version"]))
+    c.dirty.add(dep_id)
+
+
+def on_change(state, day, deployment_id=None, advisory_id=None):
+    """Bring "exposures" in line with advisories and what deployments run. Pairs still holding keep
+    opened_day/fix_by (version follows the deployment); new pairs open at `day`; pairs that stopped
+    holding are removed. Only changed records are written. Scope: one deployment (scan, change),
+    one advisory (publication, exploited) or everything (no argument)."""
+    c = cache(state)
+    if deployment_id is not None:
+        _sync_deployment(state, c, deployment_id, day)
+    elif advisory_id is not None:
+        adv = state.peek("advisories", advisory_id)
+        for dep_id, dep in state.items("deployments"):
+            if any(p["package"] == adv["package"] for p in dep.get("packages") or ()):
+                _sync_deployment(state, c, dep_id, day)
+    else:
+        for dep_id in state.keys("deployments"):
+            _sync_deployment(state, c, dep_id, day)
+    c.epoch = state.epoch      # our own writes keep the index current
 
 
 def _view(state, e, today):
@@ -106,33 +173,55 @@ def get_list(ctx, caller, params, body):
             raise not_found("unknown deployment")
     limit = int(q["limit"][0]) if "limit" in q else 100
     after = tuple(q["after"][0].split("/")) if "after" in q else None
-    mine = None
-    if caller.role == "team":
-        mine = {k for k, d in st.items("deployments") if d["team_id"] == caller.team_id}
-    rows = []
-    for _, e in st.items(COLL):
-        dep = e["deployment_id"]
-        if only is not None and dep != only:
-            continue
-        if mine is not None and dep not in mine:
-            continue
-        k = (dep, e["advisory_id"])
-        if after is not None and k <= after:
-            continue
-        rows.append((k, e))
-    rows.sort(key=lambda r: r[0])
-    page = rows[:limit]
-    return 200, {"exposures": [_view(st, e, st.day) for _, e in page], "has_more": len(rows) > limit}
+    c = cache(st)
+    if only is not None:
+        keys = sorted((only, a) for a in c.by_dep.get(only, ()))
+        i = bisect.bisect_right(keys, after) if after else 0
+        sel = keys[i:i + limit + 1]
+    else:
+        mine = None
+        if caller.role == "team":
+            mine = {k for k, d in st.items("deployments") if d["team_id"] == caller.team_id}
+        i = bisect.bisect_right(c.keys, after) if after else 0
+        sel = []
+        keys = c.keys
+        n = len(keys)
+        while i < n and len(sel) <= limit:
+            k = keys[i]
+            if mine is None or k[0] in mine:
+                sel.append(k)
+            i += 1
+    page = sel[:limit]
+    return 200, {"exposures": [_view(st, st.peek(COLL, key(*k)), st.day) for k in page],
+                 "has_more": len(sel) > limit}
+
+
+def open_views(state):
+    return [_view(state, e, state.day) for _, e in state.items(COLL)]
 
 
 def get_summary(ctx, caller, params, body):
     st, today = ctx.state, ctx.state.day
-    n = over = expl = risk = 0
-    for _, e in st.items(COLL):
-        adv = st.peek("advisories", e["advisory_id"])
-        crit = st.peek("deployments", e["deployment_id"])["criticality"]
-        n += 1
-        over += today > e["fix_by"]
-        expl += adv["exploited_day"] is not None
-        risk += weight(crit, adv["severity"], adv["exploited_day"], e["fix_by"], today)
-    return 200, {"day": today, "open_exposures": n, "overdue": over, "exploited_open": expl, "risk": risk}
+    c = cache(st)
+    if c.contrib_day != today or c.sum_adv_ver != c.adv_ver:
+        c.dirty = set(c.by_dep) | set(c.contrib)
+        c.contrib_day, c.sum_adv_ver = today, c.adv_ver
+    for dep_id in c.dirty:
+        ids = c.by_dep.get(dep_id)
+        if not ids:
+            c.contrib.pop(dep_id, None)
+            continue
+        crit = st.peek("deployments", dep_id)["criticality"]
+        n = over = expl = risk = 0
+        for aid in ids:
+            e = st.peek(COLL, key(dep_id, aid))
+            adv = st.peek("advisories", aid)
+            n += 1
+            over += today > e["fix_by"]
+            expl += adv["exploited_day"] is not None
+            risk += weight(crit, adv["severity"], adv["exploited_day"], e["fix_by"], today)
+        c.contrib[dep_id] = (n, over, expl, risk)
+    c.dirty = set()
+    tot = [sum(v[i] for v in c.contrib.values()) for i in range(4)]
+    return 200, {"day": today, "open_exposures": tot[0], "overdue": tot[1],
+                 "exploited_open": tot[2], "risk": tot[3]}
