@@ -62,7 +62,7 @@ class Yanks(YF):
     def test_S13_answer_shape_for_every_ecosystem(self):
         for eco, v in (("plain", "1.0.0"), ("wren", "1.0.0-rc.1+b"), ("heron", "2.0"), ("crane", "1:1.2-3")):
             with self.subTest(eco=eco):
-                self.rel(eco, "libz", v)
+                self.rel(eco, "libz", v, day=4)
                 self.assertEqual(self.yank(eco, "libz", v, day=4),
                                  (200, {"yank": {"ecosystem": eco, "package": "libz", "version": v, "day": 4}}))
 
@@ -74,12 +74,12 @@ class Yanks(YF):
     def test_S13_answer_names_the_release_as_released(self):
         self.rel("heron", "libz", "2.0")
         self.assertEqual(self.yank("heron", "libz", "2.0.0", day=1)[1]["yank"]["version"], "2.0")
-        self.rel("crane", "libq", "1.2")
-        self.assertEqual(self.yank("crane", "libq", "1.2-0")[1]["yank"]["version"], "1.2")
-        self.rel("wren", "libw", "3.0.0+build.9")
-        self.assertEqual(self.yank("wren", "libw", "3.0.0")[1]["yank"]["version"], "3.0.0+build.9")
-        self.rel("wren", "libx", "3.0.0")
-        self.assertEqual(self.yank("wren", "libx", "3.0.0+other")[1]["yank"]["version"], "3.0.0")
+        self.rel("crane", "libq", "1.2", day=1)
+        self.assertEqual(self.yank("crane", "libq", "1.2-0", day=1)[1]["yank"]["version"], "1.2")
+        self.rel("wren", "libw", "3.0.0+build.9", day=1)
+        self.assertEqual(self.yank("wren", "libw", "3.0.0", day=1)[1]["yank"]["version"], "3.0.0+build.9")
+        self.rel("wren", "libx", "3.0.0", day=1)
+        self.assertEqual(self.yank("wren", "libx", "3.0.0+other", day=1)[1]["yank"]["version"], "3.0.0")
 
     def test_S13_unreleased_is_409_unknown_release(self):
         self.assertErr(self.yank("heron", "libz", "2.0"), 409, "unknown_release")
