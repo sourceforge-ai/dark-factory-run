@@ -17,7 +17,7 @@ def post_plan(ctx, caller, params, body):
     for did, d in st.items("deployments"):
         deployments[did] = {"criticality": d["criticality"], "windows": d["windows"],
                             "packages": {p["package"]: p["version"] for p in d.get("packages") or ()}}
-    exps = [exposures._view(st, e, st.day) for _, e in st.items(exposures.COLL)]
+    exps = exposures.open_views(st)
     releases = {pkg: list(vs) for pkg, vs in st.items("releases")}
     advisories = {aid: a for aid, a in st.items("advisories")}
     ups = planner.plan(body["day"], body["slots"], deployments, exps, releases, advisories)

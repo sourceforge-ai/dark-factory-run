@@ -18,6 +18,8 @@ class State:
         self.idem = {}        # (caller, key) -> [fingerprint, status, body]
         self.ops = None
         self.undo = None
+        self.epoch = 0        # bumped when data changes behind the back of derived caches
+        self.ver = {}         # collection -> number of writes
 
     # reads
     def has(self, coll, key):
@@ -51,6 +53,7 @@ class State:
 
     def _apply(self, op):
         c = self.data.setdefault(op[1], {})
+        self.ver[op[1]] = self.ver.get(op[1], 0) + 1
         if self.undo is not None:
             self.undo.append((op[1], op[2], c.get(op[2], _MISSING)))
             self.ops.append(op)
@@ -74,6 +77,7 @@ class State:
             else:
                 self.data[coll][key] = old
         self.ops = self.undo = None
+        self.epoch += 1
 
     # snapshots
     def snapshot(self):
@@ -84,8 +88,10 @@ class State:
         self.data = snap["data"]
         self.day = snap["day"]
         self.idem = {(e[0], e[1]): [e[2], e[3], e[4]] for e in snap["idem"]}
+        self.epoch += 1
 
     def replay(self, rec):
+        self.epoch += 1
         for op in rec["ops"]:
             self._apply(op)
         if rec.get("idem"):

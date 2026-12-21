@@ -15,3 +15,6 @@ tests/test_planner.py asserts strictly rules 3 and 4 (every upgrade closes at le
 - Decision: stdlib only (ThreadingHTTPServer), no dependencies.
 ### Planner method (W4, measured results in notes/stage-1/W4.md)
 `PLANNER_STRATEGY=baseline|better` (default better). baseline = section 14. better = per (deployment, package) pair, choose the released newer version with the best net gain (weight closed minus weight newly opened by landing in another advisory, valued over 7 days incl. x10 exploited and the x5 overdue step), oldest among equal-effect versions; fill slots with the highest-net pairs. Quarter simulation: lower loss than baseline on average at every slot level (-0.2% .. -7.5%), worse on 4 of 120 runs by at most 0.75%. Largest world plans in <= 0.3 s.
+
+## Performance (exposures)
+`exposures.cache(state)` is a derived, never-journaled index (sorted open keys, by-deployment sets, parsed ranges by package, per-deployment summary contributions). It is rebuilt when `state.epoch` changes (load, replay, rollback) and updated incrementally by `on_change(state, day, deployment_id=|advisory_id=)`. GET /exposures pages by bisect; GET /summary recomputes only dirty deployments (all when the day or advisories change). Responses are serialised outside the global lock. Probe at full volume (50 concurrent): slowest request ~0.17 s.
