@@ -8,7 +8,7 @@ The server checks token, role, path ids (deployment_id in "deployments", advisor
 "advisories", team-scoped), calls validate, then Idempotency-Key, stale_time, handler.
 """
 from .api import Route
-from . import admin, exposures
+from . import admin, catalog as c, exposures, plans
 
 FEED, SCANNER, TEAM, OPS = "feed", "scanner", "team", "ops"
 
@@ -19,14 +19,14 @@ def add(method, pattern, roles, handler=None, validate=None, idempotent=False, d
     ROUTES[(method, pattern)] = Route(method, pattern, roles, handler, validate, idempotent, day)
 
 
-add("POST", "/releases", {FEED}, idempotent=True, day=True)
-add("POST", "/advisories", {FEED}, idempotent=True, day=True)
-add("GET", "/advisories/{advisory_id}", {OPS})
-add("POST", "/advisories/{advisory_id}/exploited", {FEED}, idempotent=True, day=True)
-add("POST", "/deployments/{deployment_id}/scans", {SCANNER}, idempotent=True, day=True)
-add("GET", "/deployments/{deployment_id}", {TEAM, OPS})
-add("POST", "/deployments/{deployment_id}/changes", {OPS}, idempotent=True, day=True)
+add("POST", "/releases", {FEED}, c.post_release, c.validate_release, idempotent=True, day=True)
+add("POST", "/advisories", {FEED}, c.post_advisory, c.validate_advisory, idempotent=True, day=True)
+add("GET", "/advisories/{advisory_id}", {OPS}, c.get_advisory)
+add("POST", "/advisories/{advisory_id}/exploited", {FEED}, c.post_exploited, c.validate_day_only, idempotent=True, day=True)
+add("POST", "/deployments/{deployment_id}/scans", {SCANNER}, c.post_scan, c.validate_scan, idempotent=True, day=True)
+add("GET", "/deployments/{deployment_id}", {TEAM, OPS}, c.get_deployment)
+add("POST", "/deployments/{deployment_id}/changes", {OPS}, c.post_change, c.validate_change, idempotent=True, day=True)
 add("POST", "/tokens", {OPS}, admin.post_tokens, admin.validate_token, idempotent=True, day=True)
 add("GET", "/exposures", {TEAM, OPS}, exposures.get_list, exposures.validate_list)
 add("GET", "/summary", {OPS}, exposures.get_summary)
-add("POST", "/plans", {OPS}, idempotent=True, day=True)
+add("POST", "/plans", {OPS}, plans.post_plan, plans.validate_plan, idempotent=True, day=True)
