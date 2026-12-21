@@ -110,8 +110,8 @@ class Request(Acc):
 
     def test_K4_not_exposed_when_the_deployment_does_not_run_the_package(self):
         self.seed_exposed()
-        self.assertEqual(self.release("other", "1.0.0")[0], 201)
-        self.assertEqual(self.advisory("A2", "other", [{"introduced": None, "fixed": None}])[0], 201)
+        self.assertEqual(self.release("other", "1.0.0", day=1)[0], 201)
+        self.assertEqual(self.advisory("A2", "other", [{"introduced": None, "fixed": None}], day=1)[0], 201)
         self.assertErr(self.accept(adv="A2"), 409, "not_exposed")
 
     def test_K4_not_exposed_when_the_version_is_outside_the_ranges(self):
@@ -360,7 +360,7 @@ class Reading(Acc):
 
     def test_K4_only_the_accepted_advisory_is_accepted(self):
         self.seed_exposed()
-        self.assertEqual(self.advisory("A2", severity=40)[0], 201)
+        self.assertEqual(self.advisory("A2", severity=40, day=1)[0], 201)
         self.ok(self.accept(adv="A1", until=40, day=3))
         self.assertEqual(self.one(adv="A1")["accepted_until"], 40)
         self.assertIsNone(self.one(adv="A2")["accepted_until"])
