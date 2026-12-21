@@ -7,7 +7,7 @@ The planner (app.planner, item C) is pure: this module only builds its inputs fr
   yanked      {(ecosystem, name, release text)}  (every spelling of a yanked version is yanked)
   frozen      deployment ids frozen on the plan's day
 """
-from . import exposures, freezes, planner, versions, yanks
+from . import acceptances, exposures, freezes, planner, versions, yanks
 from .api import conflict, fields, int_in, is_day
 
 
@@ -40,7 +40,8 @@ def post_plan(ctx, caller, params, body):
             if (eco, name, versions.parse(eco, t)) in yanked_keys:
                 yanked.add((eco, name, t))
     advisories = {aid: dict(a, ecosystem=a.get("ecosystem", "plain")) for aid, a in st.items("advisories")}
-    exps = exposures.open_views(st)
+    exps = [e for e in exposures.open_views(st)      # rule 4: an exposure accepted on the plan's day is left off
+            if acceptances.accepted_until(st, e["deployment_id"], e["advisory_id"], body["day"]) is None]
     ups = planner.plan(body["day"], body["slots"], deployments, exps, releases, advisories,
                        yanked=frozenset(yanked), frozen=frozenset(freezes.frozen_deployments(st, body["day"])))
     plan = {"day": body["day"], "slots": body["slots"], "upgrades": ups}
