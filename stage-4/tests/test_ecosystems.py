@@ -601,7 +601,7 @@ class PlansAndUpgrades(EcoCase):
         self.assertEqual((s["open_exposures"], s["risk"]), (3, 3 * 50 * 3))
         for e in self.exps():
             self.assertEqual(set(e), {"deployment_id", "advisory_id", "ecosystem", "package", "version", "via", "opened_day",
-                                      "fix_by", "exploited", "overdue"})
+                                      "fix_by", "exploited", "overdue", "accepted_until"})
             self.assertEqual((e["opened_day"], e["fix_by"]), (2, 92))
 
 
