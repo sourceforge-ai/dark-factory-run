@@ -10,3 +10,9 @@
 - tests.test_domain: eb8f240 alone 61/77 (16 need /exposures W3 and /plans). With ae5450a (W3 merged) + planner: 76/77; remaining one (R21 plans) needs POST /plans.
 - Live probe: versions (leading zero, 10 digits, unicode digits, trailing space), ranges (equal bounds, missing key), duplicate release 409, scan duplicate 422, unknown_release atomic, stale_time, changes validation, exploited 409/404 all as specified.
 - Tests-first: test_domain cfec57d by verifier before implementer-2 commits.
+
+## Integrated service implementer 94cacee (W1+W2+W3+W4 wiring) - ACCEPTED, merged
+- All five suites run by me: 240/240 OK (51 s).
+- Own checks (scripts in checks/rev, outside repo): random model over API, 25 seeds x 60 steps (exposure open/close/opened_day/fix_by/overdue, summary, plan rules 3-4 with plans carried out through scans): 0 mismatches. Full volume load (300 dep x 30 pkgs, 600 adv, 3000 rel): worst scan 49 ms, plan 1000 slots 43 ms, 50 concurrent readers max 0.47 s; export 48 ms (3.5 MB), import 81 ms, re-export byte-identical. kill -9 then restart on same data dir: summary, exposures, deployment, advisory, plan replay, already_planned, idempotency_key_reuse and stale_time answers byte-identical. Check order (401/403/404/422/key/stale/state), key replay of refusals, concurrent same key (one 201) and concurrent same-day plans (one 201, rest 409): all as specified.
+- Note: D1 /tokens body (role or team_id) is the lead's reading of an ambiguous sentence in section 5; not changed.
+- Tests-first: W1 a13aac2 (test-writer) before 219be52; W3 26fdeeb (implementer-2) before 902a8fe; plans bb88e26 (test-writer) before be1e93b.
