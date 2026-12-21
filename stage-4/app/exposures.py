@@ -279,7 +279,8 @@ def get_summary(ctx, caller, params, body):
     st, today = ctx.state, ctx.state.day
     as_of = history.parse_as_of(ctx)
     if as_of is not None:
-        return 200, history.summary_as_of(st, as_of, history.parse_known(ctx, as_of)[1])
+        known, cut = history.parse_known(ctx, as_of)
+        return 200, history.summary_as_of(st, as_of, cut, known)
     c = cache(st)
     if c.contrib_day != today or c.sum_adv_ver != c.adv_ver:
         c.dirty = set(c.by_dep) | set(c.contrib)
