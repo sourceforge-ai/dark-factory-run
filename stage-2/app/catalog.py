@@ -35,7 +35,7 @@ def check_version(ecosystem, text):
     try:
         return versions.parse(ecosystem, text)
     except ValueError:
-        raise bad("not a %s version" % ecosystem)
+        raise bad("invalid version")
 
 
 def find_release(state, ecosystem, package, text):
