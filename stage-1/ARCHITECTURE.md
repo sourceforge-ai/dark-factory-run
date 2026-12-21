@@ -7,7 +7,7 @@ tests/test_planner.py asserts strictly rules 3 and 4 (every upgrade closes at le
 
 ## W1 infrastructure (app/api.py, store.py, server.py, domain.py, admin.py)
 - Single global lock; each state change = one journal line (`$DATA_DIR/journal.log`, fsync before the response). Record `{"t":"req","ops":[["put",coll,key,value]|["del",coll,key]],"idem":[caller,key,fp,status,body]|null,"day":N|null}`; `{"t":"load","snap":...}` after reset/import (journal rewritten atomically). Replay applies ops only: nothing is recomputed (plans included). Torn/garbage tail is truncated at start.
-- State = collections of JSON values (`ctx.state.put/delete/get(copy)/peek(live, read-only)/items/keys/has/count`). Collections owned by W1: teams, deployments (base record + packages [] + last_scan_day None), tokens (token->caller), tokens_seen. Others (releases, advisories, exposures, plans...) are defined by their builders. Errors from a handler (status>=400 or ApiError) roll back its ops.
+- State = collections of JSON values (`ctx.state.put/delete/get(copy)/peek(live, read-only)/items/keys/has/count`). Collections owned by W1: teams, deployments (base record + packages [] + last_scan_day None), tokens (token->caller), tokens_seen. Other collections are listed under Data model below. Errors from a handler (status>=400 or ApiError) roll back its ops.
 - Request order in `Service.dispatch`: token 401, role 403, path ids 404 (deployment_id team-scoped, advisory_id), body JSON + `route.validate` 422, Idempotency-Key 422/replay/409 reuse, stale_time 409 (stored), handler. Highest day rises only on 200/201 of day-carrying routes. Idempotency scope = caller identity (feed/scanner/ops/team:<id>); fingerprint = method+path+params+canonical body.
 - Export doc: {format, version, snapshot{data,day,idem}, checksum sha256}; anything altered -> 422.
 - Decision: stdlib only (ThreadingHTTPServer), no dependencies.
@@ -16,3 +16,11 @@ tests/test_planner.py asserts strictly rules 3 and 4 (every upgrade closes at le
 
 ## Performance (exposures)
 `exposures.cache(state)` is a derived, never-journaled index (sorted open keys, by-deployment sets, parsed ranges by package, per-deployment summary contributions). It is rebuilt when `state.epoch` changes (load, replay, rollback) and updated incrementally by `on_change(state, day, deployment_id=|advisory_id=)`. GET /exposures pages by bisect; GET /summary recomputes only dirty deployments (all when the day or advisories change). Responses are serialised outside the global lock. Probe at full volume (50 concurrent): slowest request ~0.17 s.
+
+## Data model (state collections; all JSON, journaled via put/delete)
+- `teams` {team_id: {team_id}}; `tokens` {token: "feed"|"scanner"|"ops"|"team:<id>"} (current tokens only); `tokens_seen` {token: 1} (every token ever held, for token_taken).
+- `deployments` {id: {deployment_id, team_id, criticality, windows, packages: [{package, version}] sorted by package, last_scan_day}}; replaced whole on scan/change.
+- `releases` {package: {version: day}} (one record per package); `advisories` {id: {advisory_id, package, ranges, severity, likelihood, published_day, exploited_day}}.
+- `exposures` {deployment_id + "\x00" + advisory_id: {deployment_id, advisory_id, package, version, opened_day, fix_by}}; `exploited`/`overdue` are derived on read. Exposure identity is (deployment, advisory): a version change that stays in range keeps opened_day/fix_by (decision D2).
+- `plans` {str(day): {day, slots, upgrades}}, written once at planning time and never recomputed.
+- Idempotency records live in `State.idem`, not in a collection; they are journaled with the request and exported.
