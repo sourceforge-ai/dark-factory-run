@@ -5,7 +5,7 @@ import json
 import os
 
 FORMAT = "exposure-export"
-VERSION = 1
+VERSION = 2          # stage 2; version 1 documents come from the stage-1 service (see migrate.py)
 
 
 class State:
@@ -108,8 +108,8 @@ def _canon(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
-def _sum(snapshot):
-    return hashlib.sha256(("exposure-v1|" + _canon(snapshot)).encode()).hexdigest()
+def _sum(snapshot, version=VERSION):
+    return hashlib.sha256(("exposure-v%d|" % version + _canon(snapshot)).encode()).hexdigest()
 
 
 def export_doc(state):
@@ -122,12 +122,13 @@ def parse_export(doc):
     try:
         if not isinstance(doc, dict) or set(doc) != {"format", "version", "snapshot", "checksum"}:
             return None
-        if doc["format"] != FORMAT or doc["version"] != VERSION:
+        version = doc["version"]
+        if doc["format"] != FORMAT or isinstance(version, bool) or version not in (1, VERSION):
             return None
         snap = doc["snapshot"]
         if not isinstance(snap, dict) or set(snap) != {"data", "day", "idem"}:
             return None
-        if doc["checksum"] != _sum(snap):
+        if doc["checksum"] != _sum(snap, version):
             return None
         if not isinstance(snap["data"], dict) or not isinstance(snap["idem"], list):
             return None
@@ -139,6 +140,9 @@ def parse_export(doc):
         for e in snap["idem"]:
             if not isinstance(e, list) or len(e) != 5:
                 return None
+        if version == 1:
+            from . import migrate
+            snap = migrate.from_stage1(snap)
         return snap
     except RecursionError:
         return None
