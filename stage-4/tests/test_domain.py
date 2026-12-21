@@ -441,7 +441,7 @@ class StaleTime(DomainCase):
         self.assertErr(self.release(version="2.0.0", day=9), 409, "stale_time")
         self.assertErr(self.advisory(aid="A2", day=9), 409, "stale_time")
         self.assertErr(self.post("/advisories/A1/exploited", FEED, {"day": 9}), 409, "stale_time")
-        self.assertErr(self.scan(day=9), 409, "stale_time")
+        # stage 4: a scan may be up to 14 days late, so a scan of day 9 (highest 10) is accepted
         self.assertErr(self.post("/deployments/d1/changes", OPS, {"day": 9, "criticality": 5}), 409, "stale_time")
         self.assertEqual(self.get("/advisories/A2", OPS)[0], 404)
         self.assertIsNone(self.get("/advisories/A1", OPS)[1]["advisory"]["exploited_day"])
@@ -456,7 +456,7 @@ class StaleTime(DomainCase):
     def test_R11_stale_beats_state_errors(self):
         self.assertErr(self.release(version="1.0.0", day=5), 409, "stale_time")          # duplicate would be already_released
         self.assertErr(self.advisory(aid="A1", day=5), 409, "stale_time")                # duplicate would be already_exists
-        self.assertErr(self.scan(packages=(("libz", "9.9.9"),), day=5), 409, "stale_time")   # would be unknown_release
+        self.assertErr(self.scan(packages=(("libz", "9.9.9"),), day=5), 409, "unknown_release")   # stage 4: 5 days late is accepted as to time
         self.post("/advisories/A1/exploited", FEED, {"day": 10})
         self.assertErr(self.post("/advisories/A1/exploited", FEED, {"day": 5}), 409, "stale_time")   # would be already_exploited
 

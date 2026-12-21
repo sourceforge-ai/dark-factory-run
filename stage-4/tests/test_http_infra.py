@@ -242,11 +242,11 @@ class Days(ServerCase):
         self.assertEqual(self.release(day=10)[0], 201)
         self.assertErr(self.post("/releases", FEED, {"package": "libz", "version": "bad", "day": 5}), 422, "validation_failed")
         self.assertErr(self.release(day=5), 409, "stale_time")          # duplicate would be already_released
-        self.assertErr(self.post("/deployments/d1/scans", SCANNER, {"day": 5, "packages": [{"package": "zz", "version": "1.0.0"}]}), 409, "stale_time")
+        self.assertErr(self.post("/deployments/d1/scans", SCANNER, {"day": 5, "packages": [{"package": "zz", "version": "1.0.0"}]}), 409, "unknown_release")   # stage 4: late scan accepted as to time
 
     def test_R6_day_is_shared_across_endpoints(self):
         self.assertEqual(self.plan(day=14, slots=0)[0], 201)
-        self.assertErr(self.scan(day=13, packages=()), 409, "stale_time")
+        self.assertEqual(self.scan(day=13, packages=())[0], 200)      # stage 4: a scan may be up to 14 days late
         self.assertErr(self.post("/deployments/d1/changes", OPS, {"day": 2, "criticality": 5}), 409, "stale_time")
         self.assertErr(self.post("/tokens", OPS, {"role": "feed", "token": "zz", "day": 0}), 409, "stale_time")
         self.assertEqual(self.get("/deployments/d1", OPS)[1]["deployment"]["criticality"], 3)
