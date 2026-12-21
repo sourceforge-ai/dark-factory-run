@@ -173,6 +173,7 @@ def on_change(state, day, deployment_id=None, advisory_id=None):
     opened_day/fix_by (version follows the deployment); new pairs open at `day`; pairs that stopped
     holding are removed. Only changed records are written. Scope: one deployment (scan, change),
     one advisory (publication, exploited) or everything (no argument)."""
+    history.touch(state, day)
     c = cache(state)
     if deployment_id is not None:
         _sync_deployment(state, c, deployment_id, day)

@@ -57,7 +57,18 @@ class Hist:
             self.dep(k.split("\x00")[0]).add(e)
         f = state.peek(META, "floor")
         self.floor = f["day"] if f else 0
-        self.sum, self.sumkey = {}, None
+        # per-day summary table, valid for days < self.valid (writes happen on days >= the highest day, so
+        # the past never changes; touch() lowers `valid`); open_now / recent_closed bound the recompute work
+        self.tab = ([], [], [], [])
+        self.valid = 0
+        self.open_now, self.recent_closed = set(), []
+        for t in self.inst:
+            e = state.peek(EXP_H, _ikey(*t))
+            if e["closed_day"] is None:
+                self.open_now.add(t)
+        for t, c in sorted(((t, state.peek(EXP_H, _ikey(*t))["closed_day"]) for t in self.inst
+                            if t not in self.open_now), key=lambda x: x[1]):
+            self.recent_closed.append((c, t))
 
     def dep(self, dep_id):
         d = self.deps.get(dep_id)
@@ -73,9 +84,16 @@ def hist(state):
     return h
 
 
-def _done(state, h):
+def _done(state, h, day):
     h.ver += 1
+    h.valid = min(h.valid, day)
     h.epoch = state.epoch
+
+
+def touch(state, day):
+    """A write on `day` is coming: summaries of that day and later are stale."""
+    h = hist(state)
+    h.valid = min(h.valid, day)
 
 
 # recording --------------------------------------------------------------------------------------
@@ -86,7 +104,7 @@ def record_scan(state, dep_id, day, packages):
     k = "%s\x00%08d" % (dep_id, d.seq)
     state.put(DEP_H, k, {"k": "s", "day": day, "packages": None if same else packages})
     d.add(state.peek(DEP_H, k))
-    _done(state, h)
+    _done(state, h, day)
 
 
 def record_change(state, dep_id, before, day, criticality, windows):
@@ -100,7 +118,7 @@ def record_change(state, dep_id, before, day, criticality, windows):
     k = "%s\x00%08d" % (dep_id, d.seq)
     state.put(DEP_H, k, {"k": "c", "day": day, "criticality": criticality, "windows": windows})
     d.add(state.peek(DEP_H, k))
-    _done(state, h)
+    _done(state, h, day)
 
 
 def open_instance(state, h, rec, version, via, day):
@@ -112,7 +130,8 @@ def open_instance(state, h, rec, version, via, day):
         "opened_day": rec["opened_day"], "fix_by": rec["fix_by"], "closed_day": None,
         "segments": [[day, version, via]]})
     bisect.insort(h.inst, (p[0], p[1], idx))
-    _done(state, h)
+    h.open_now.add((p[0], p[1], idx))
+    _done(state, h, day)
     return idx
 
 
@@ -125,7 +144,7 @@ def update_instance(state, h, dep, adv, idx, day, version, via):
     if not seg or seg[-1][1:] != [version, via]:
         seg.append([day, version, via])
     state.put(EXP_H, k, e)
-    _done(state, h)
+    _done(state, h, day)
 
 
 def close_instance(state, h, dep, adv, idx, day):
@@ -133,7 +152,9 @@ def close_instance(state, h, dep, adv, idx, day):
     e = state.get(EXP_H, k)
     e["closed_day"] = day
     state.put(EXP_H, k, e)
-    _done(state, h)
+    h.open_now.discard((dep, adv, idx))
+    h.recent_closed.append((day, (dep, adv, idx)))
+    _done(state, h, day)
 
 
 # reading ----------------------------------------------------------------------------------------
@@ -204,30 +225,66 @@ def list_as_of(state, as_of, only, mine, eco, limit, after):
     return out[:limit], len(out) > limit
 
 
+def _fill(state, h, lo, hi):
+    """Recompute table days lo..hi (inclusive) from the instances that can be open on them."""
+    if lo == 0:
+        todo = h.inst
+    else:
+        i = bisect.bisect_right(h.recent_closed, (lo, ("\U0010ffff",)))
+        todo = list(h.open_now) + [t for _, t in h.recent_closed[i:]]
+    size = hi + 2
+    dn, do, de, dr = [0] * size, [0] * size, [0] * size, [0] * size
+    for t in todo:
+        e = state.peek(EXP_H, _ikey(*t))
+        a, b = max(e["opened_day"], lo), hi + 1 if e["closed_day"] is None else min(e["closed_day"], hi + 1)
+        if a >= b:
+            continue
+        adv = state.peek("advisories", t[1])
+        sev, ex, fb = adv["severity"], adv["exploited_day"], e["fix_by"]
+        d = h.deps.get(t[0])
+        cd = d.chg_days if d is not None else ()
+        cuts = {a, b}
+        for x in (fb + 1, ex):
+            if x is not None and a < x < b:
+                cuts.add(x)
+        if cd:
+            cuts.update(cd[bisect.bisect_right(cd, a):bisect.bisect_left(cd, b)])
+        pts = sorted(cuts)
+        live = state.peek("deployments", t[0])["criticality"] if not cd else None
+        for x, y in zip(pts, pts[1:]):
+            crit = live if live is not None else d.chg_val[bisect.bisect_right(cd, x) - 1][0]
+            w = crit * sev
+            if ex is not None and ex <= x:
+                w *= 10
+            if x > fb:
+                w *= 5
+            dn[x] += 1
+            dn[y] -= 1
+            if x > fb:
+                do[x] += 1
+                do[y] -= 1
+            if ex is not None and ex <= x:
+                de[x] += 1
+                de[y] -= 1
+            dr[x] += w
+            dr[y] -= w
+    for col in h.tab:
+        del col[lo:]
+    run = [0, 0, 0, 0]
+    for day in range(lo, hi + 1):
+        for k, dd in enumerate((dn, do, de, dr)):
+            run[k] += dd[day]
+            h.tab[k].append(run[k])
+    h.valid = hi + 1
+
+
 def summary_as_of(state, as_of):
-    from . import exposures
     h = hist(state)
-    key = (h.ver, state.ver.get("advisories", 0))
-    if h.sumkey != key:
-        h.sum, h.sumkey = {}, key
-    r = h.sum.get(as_of)
-    if r is None:
-        n = over = expl = risk = 0
-        crit = {}
-        for dep, adv, idx in h.inst:
-            e = state.peek(EXP_H, _ikey(dep, adv, idx))
-            if not _open(e, as_of):
-                continue
-            a = state.peek("advisories", adv)
-            c = crit.get(dep)
-            if c is None:
-                c = crit[dep] = _crit(h, state, dep, as_of)
-            n += 1
-            over += as_of > e["fix_by"]
-            expl += a["exploited_day"] is not None and a["exploited_day"] <= as_of
-            risk += exposures.weight(c, a["severity"], a["exploited_day"], e["fix_by"], as_of)
-        r = h.sum[as_of] = {"day": as_of, "open_exposures": n, "overdue": over, "exploited_open": expl, "risk": risk}
-    return dict(r)
+    if as_of >= h.valid:
+        _fill(state, h, h.valid, state.day)
+    t = h.tab
+    return {"day": as_of, "open_exposures": t[0][as_of], "overdue": t[1][as_of], "exploited_open": t[2][as_of],
+            "risk": t[3][as_of]}
 
 
 def deployment_as_of(state, rec, as_of):
