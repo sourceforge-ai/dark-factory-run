@@ -37,3 +37,17 @@ D5 Seats: acting backups as in stage 1; originals out.
 | E  | S15 (stage-1 import) | implementer-backup | test-writer | stage-2/app/store.py | B | tests pending |
 | F  | S16 (dashboard) | implementer-2-backup | implementer-backup | stage-2/app/dashboard.py | B | tests pending |
 | G  | Dockerfile/RUN.md for stage-2, full checks, harness stage 2 | verifier | - | stage-2/Dockerfile, RUN.md | all | |
+
+## Additions from test-writer's independent list (accepted)
+S20 Duplicate package in a scan judged on (ecosystem, name); heron libz + crane libz legal; same-version spellings of one package (heron 2.0 + 2.0.0) = duplicate 422.
+S21 Range introduced<fixed uses ecosystem order; equal (heron 1.0 vs 1.0.0) -> 422.
+S22 64-char cap on every version text incl. plain; non-string version 422.
+S23 New release "same version" as existing in that ecosystem -> 409 already_released (heron 2.0 then 2.0.0; crane 1.2 then 1.2-0; wren 1.0.0+a then 1.0.0+b).
+S24 wren build identifiers may have leading zeros (+001 ok); only pre-release numeric identifiers must be numbers (-01 invalid).
+S25 GET /exposures?ecosystem= accepts exactly plain|wren|heron|crane; empty/unknown 422.
+S26 Yank/release lookup, unknown_release, duplicate scan packages use the same-version rule; yanking heron 2.0.0 also yanks 2.0; answer names release as released.
+S27 409 checks run after stale_time; idempotency keys per caller, including team callers on POST /freezes.
+S28 Freeze days inclusive; multiple freezes stack; frozen deployment can still be scanned, exposures stay open.
+S29 Completed stage-1 responses replay byte-for-byte without ecosystem after import.
+S30 Tampered stage-1 export -> 422, no change; stage-2's own export round-trips.
+S31 Dashboard hides all summary-*/exposure-* before first successful open; wrong token shows dashboard-error and none of the fleet.
