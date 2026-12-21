@@ -86,6 +86,9 @@ def cache(state):
     if c.adv_ver != av:
         by_pkg = {}
         for aid, adv in state.items("advisories"):
+            if adv.get("withdrawn_day") is not None:
+                c.parsed.pop(aid, None)
+                continue
             eco = adv.get("ecosystem", "plain")
             p = c.parsed.get(aid)
             if p is None:
@@ -158,7 +161,7 @@ def _sync_deployment(state, c, dep_id, day):
         via = vm.get((eco, p["package"]), [])
         if old is None:
             rec = {"deployment_id": dep_id, "advisory_id": aid, "ecosystem": eco, "package": p["package"],
-                   "version": p["version"], "opened_day": day, "fix_by": fix_by(day, sev), "via": via}
+                   "version": p["version"], "opened_day": day, "via": via}
             rec["h"] = history.open_instance(state, h, rec, p["version"], via, day)
             state.put(COLL, k, rec)
             c.add(dep_id, aid)
@@ -175,6 +178,10 @@ def on_change(state, day, deployment_id=None, advisory_id=None):
     one advisory (publication, exploited) or everything (no argument)."""
     history.touch(state, day)
     c = cache(state)
+    if advisory_id is not None:
+        c.parsed.pop(advisory_id, None)
+        c.adv_ver = None          # ranges or withdrawal may have changed: rebuild by_pkg
+        c = cache(state)
     if deployment_id is not None:
         _sync_deployment(state, c, deployment_id, day)
     elif advisory_id is not None:
@@ -193,14 +200,15 @@ def on_change(state, day, deployment_id=None, advisory_id=None):
 def _view(state, e, today):
     adv = state.peek("advisories", e["advisory_id"])
     acc = acceptances.accepted_until(state, e["deployment_id"], e["advisory_id"], today)
+    fb = fix_by(e["opened_day"], adv["severity"])
     return {"deployment_id": e["deployment_id"], "advisory_id": e["advisory_id"],
             "ecosystem": e.get("ecosystem", "plain"), "package": e["package"], "version": e["version"],
             "via": e.get("via", []), "opened_day": e["opened_day"],
-            "fix_by": e["fix_by"], "exploited": adv["exploited_day"] is not None,
-            "overdue": today > e["fix_by"] and acc is None, "accepted_until": acc}
+            "fix_by": fb, "exploited": adv["exploited_day"] is not None,
+            "overdue": today > fb and acc is None, "accepted_until": acc}
 
 
-_PARAMS = {"deployment_id", "limit", "after", "ecosystem", "as_of"}
+_PARAMS = {"deployment_id", "limit", "after", "ecosystem", "as_of", "known"}
 
 
 def validate_list(ctx, params, body):
@@ -218,7 +226,7 @@ def validate_list(ctx, params, body):
         parts = q["after"][0].split("/")
         if len(parts) != 2 or not all(_ID.fullmatch(x) for x in parts):
             raise bad("after must be <deployment_id>/<advisory_id>")
-    history.parse_as_of(ctx)
+    history.validate_read(ctx, params, body)
 
 
 def get_list(ctx, caller, params, body):
@@ -235,10 +243,11 @@ def get_list(ctx, caller, params, body):
     eco = q["ecosystem"][0] if "ecosystem" in q else None
     as_of = history.parse_as_of(ctx)
     if as_of is not None:
+        _, cut = history.parse_known(ctx, as_of)
         mine = None
         if caller.role == "team":
             mine = {k for k, d in st.items("deployments") if d["team_id"] == caller.team_id}
-        page, more = history.list_as_of(st, as_of, only, mine, eco, limit, after)
+        page, more = history.list_as_of(st, as_of, only, mine, eco, limit, after, cut)
         return 200, {"exposures": page, "has_more": more}
     if only is not None:
         keys = sorted((only, a) for a in c.by_dep.get(only, ()) if eco is None or c.adv_eco[a] == eco)
@@ -270,7 +279,7 @@ def get_summary(ctx, caller, params, body):
     st, today = ctx.state, ctx.state.day
     as_of = history.parse_as_of(ctx)
     if as_of is not None:
-        return 200, history.summary_as_of(st, as_of)
+        return 200, history.summary_as_of(st, as_of, history.parse_known(ctx, as_of)[1])
     c = cache(st)
     if c.contrib_day != today or c.sum_adv_ver != c.adv_ver:
         c.dirty = set(c.by_dep) | set(c.contrib)
@@ -288,8 +297,9 @@ def get_summary(ctx, caller, params, body):
             n += 1
             expl += adv["exploited_day"] is not None
             if acceptances.accepted_until(st, dep_id, aid, today) is None:      # accepted: not overdue, weight 0
-                over += today > e["fix_by"]
-                risk += weight(crit, adv["severity"], adv["exploited_day"], e["fix_by"], today)
+                fb = fix_by(e["opened_day"], adv["severity"])
+                over += today > fb
+                risk += weight(crit, adv["severity"], adv["exploited_day"], fb, today)
         c.contrib[dep_id] = (n, over, expl, risk)
     c.dirty = set()
     tot = [sum(v[i] for v in c.contrib.values()) for i in range(4)]

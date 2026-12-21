@@ -25,6 +25,8 @@ class State:
         self.idem = {}        # (caller, key) -> [fingerprint, status, body]
         self.ops = None
         self.undo = None
+        self.seq = 0          # acceptance counter: number of accepted day-carrying requests
+        self.cur_seq = 0      # the number the request being handled gets if it is accepted
         self.epoch = 0        # bumped when data changes behind the back of derived caches
         self.ver = {}         # collection -> number of writes
         self.shard_keys = {}  # (coll, shard) -> set of keys, kept in step with data
@@ -133,9 +135,11 @@ class State:
         while self.refresh_one():
             pass
         parts = []
-        for coll in sorted(self.data):
+        data = dict(self.data)
+        data["hist_meta"] = dict(data.get("hist_meta", {}), seq={"n": self.seq})
+        for coll in sorted(data):
             if coll in READABLE:
-                parts.append("%s:%s" % (json.dumps(coll), _canon(self.data[coll])))
+                parts.append("%s:%s" % (json.dumps(coll), _canon(data[coll])))
                 continue
             blobs = [self.blobs[(coll, sh)] for sh in range(SHARDS) if self.shard_keys.get((coll, sh))]
             if blobs:
@@ -151,12 +155,15 @@ class State:
 
     # snapshots
     def snapshot(self):
-        return {"data": self.data, "day": self.day,
+        data = dict(self.data)
+        data["hist_meta"] = dict(data.get("hist_meta", {}), seq={"n": self.seq})
+        return {"data": data, "day": self.day,
                 "idem": [[c, k] + v for (c, k), v in self.idem.items()]}
 
     def load(self, snap):
         self.data = snap["data"]
         self.day = snap["day"]
+        self.seq = ((snap["data"].get("hist_meta") or {}).get("seq") or {}).get("n", 0)
         self.idem = {(e[0], e[1]): [e[2], e[3], e[4]] for e in snap["idem"]}
         self.shard_keys, self.dirty, self.blobs = {}, set(), {}
         self.idem_blobs, self.idem_done = [], 0
@@ -174,6 +181,8 @@ class State:
             self.idem[(e[0], e[1])] = [e[2], e[3], e[4]]
         if rec.get("day") is not None:
             self.day = rec["day"]
+        if rec.get("seq"):
+            self.seq = rec["seq"]
 
 
 _MISSING = object()
