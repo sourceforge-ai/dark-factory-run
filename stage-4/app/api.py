@@ -62,9 +62,9 @@ class Route:
     idempotent: needs Idempotency-Key. day: body['day'] is checked against stale_time and,
     on 200/201, raises the highest accepted day."""
 
-    def __init__(self, method, pattern, roles, handler=None, validate=None, idempotent=False, day=False):
+    def __init__(self, method, pattern, roles, handler=None, validate=None, idempotent=False, day=False, late=0):
         self.method, self.pattern = method, pattern
         self.roles = frozenset(roles)
         self.handler, self.validate = handler, validate
-        self.idempotent, self.day = idempotent, day
+        self.idempotent, self.day, self.late = idempotent, day, late
         self.segs = pattern.strip("/").split("/")
