@@ -8,7 +8,7 @@ severity, exploited_day).
 import bisect
 import re
 
-from . import history, versions
+from . import acceptances, history, versions
 from .api import ApiError, bad, not_found
 
 COLL = "exposures"
@@ -192,11 +192,12 @@ def on_change(state, day, deployment_id=None, advisory_id=None):
 
 def _view(state, e, today):
     adv = state.peek("advisories", e["advisory_id"])
+    acc = acceptances.accepted_until(state, e["deployment_id"], e["advisory_id"], today)
     return {"deployment_id": e["deployment_id"], "advisory_id": e["advisory_id"],
             "ecosystem": e.get("ecosystem", "plain"), "package": e["package"], "version": e["version"],
             "via": e.get("via", []), "opened_day": e["opened_day"],
             "fix_by": e["fix_by"], "exploited": adv["exploited_day"] is not None,
-            "overdue": today > e["fix_by"]}
+            "overdue": today > e["fix_by"] and acc is None, "accepted_until": acc}
 
 
 _PARAMS = {"deployment_id", "limit", "after", "ecosystem", "as_of"}
@@ -285,9 +286,10 @@ def get_summary(ctx, caller, params, body):
             e = st.peek(COLL, key(dep_id, aid))
             adv = st.peek("advisories", aid)
             n += 1
-            over += today > e["fix_by"]
             expl += adv["exploited_day"] is not None
-            risk += weight(crit, adv["severity"], adv["exploited_day"], e["fix_by"], today)
+            if acceptances.accepted_until(st, dep_id, aid, today) is None:      # accepted: not overdue, weight 0
+                over += today > e["fix_by"]
+                risk += weight(crit, adv["severity"], adv["exploited_day"], e["fix_by"], today)
         c.contrib[dep_id] = (n, over, expl, risk)
     c.dirty = set()
     tot = [sum(v[i] for v in c.contrib.values()) for i in range(4)]
