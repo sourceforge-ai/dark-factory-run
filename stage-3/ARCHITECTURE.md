@@ -27,3 +27,6 @@ tests/test_planner.py asserts strictly rules 3 and 4 (every upgrade closes at le
 
 ### Planner (item C; notes/stage-2/C.md)
 `app/planner.py` `plan(day, slots, deployments, exposures, releases, advisories, yanked, frozen)`, pure, packages keyed (ecosystem, name), versions in ecosystem order. Slots: plain upgrade = 1 slot; wren/heron/crane (package, version) = 1 slot for any number of deployments. `PLANNER_STRATEGY=baseline|better`. better = greedy slot opening by marginal net gain (weight closed minus weight newly opened, 7-day horizon) with a version class representative every deployment can reach; also compared with the baseline's plan. Quarter loss lower than baseline on average at every slot level (-0.9% .. -5.3%), worse on 4 of 60 runs by <=0.75%. Largest world plans in <0.5 s. `plans.py` only builds the inputs.
+
+### Planner with requirements (H4; notes/stage-3/H4.md)
+`app/planner.py` plan(..., releases {(eco, name): [{"version", "requires"}]}, ...). Rule 3 consistency checked on the deployment's final state; sets found by a bounded repair search; better = bundle greedy by value per newly opened slot, rule-4 fill, compared with the stage-3 starting policy on small worlds. Quarter loss lower than the policy on average at every slot level (-3.1% at 2 slots, -0.1% at 15), worse on 3 of 60 runs by <= 0.36%. Full volume plan 0.26 s (0.35 s over HTTP).
