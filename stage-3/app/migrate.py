@@ -43,3 +43,29 @@ def from_stage1(snap):
                                  **{k: v for k, v in u.items() if k != "deployment_id"})
                             for u in plan.get("upgrades") or ()]
     return snap
+
+
+FLOOR_COLL = "import_floor"
+FLOOR_KEY = "floor"
+
+
+def floor_of(state):
+    """The lowest day `as_of` may name after a stage-1/stage-2 import (the highest day the imported document
+    recorded), or None when the state was not imported from an older stage. Stored in the ordinary collection
+    "import_floor" (key "floor" -> {"day": n}), so the journal and our own exports carry it."""
+    rec = state.peek(FLOOR_COLL, FLOOR_KEY)
+    return None if rec is None else rec["day"]
+
+
+def from_stage2(snap):
+    """Stage-2 state (or a stage-1 one already passed through from_stage1) -> stage-3 shapes: every release
+    requires nothing ("requires": []), and the document's highest day becomes the `as_of` floor (the history
+    before the import is unknown; the imported state is the history base). Idempotency records stay untouched
+    (no "requires"/"via" in replayed bodies)."""
+    snap = copy.deepcopy(snap)
+    data = snap["data"]
+    for rec in (data.get("releases") or {}).values():
+        for entry in rec.get("versions") or ():
+            entry.setdefault("requires", [])
+    data[FLOOR_COLL] = {FLOOR_KEY: {"day": snap["day"]}}
+    return snap
