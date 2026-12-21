@@ -3,7 +3,7 @@ collection "plans" (key = str(day)) and journaled; it is never recomputed (resta
 
 The planner (app.planner, item C) is pure: this module only builds its inputs from the state.
   deployments {id: {criticality, windows, packages: {(ecosystem, name): version_text}}}
-  releases    {(ecosystem, name): [release text as released]}
+  releases    {(ecosystem, name): [{"version": text as released, "requires": [{"package", "range"}]}]}
   yanked      {(ecosystem, name, release text)}  (every spelling of a yanked version is yanked)
   frozen      deployment ids frozen on the plan's day
 """
@@ -28,11 +28,15 @@ def post_plan(ctx, caller, params, body):
     releases = {}
     for _, rec in st.items("releases"):
         eco = rec.get("ecosystem", "plain")
-        releases[(eco, rec["package"])] = [r["version"] for r in rec.get("versions", ())]
+        releases[(eco, rec["package"])] = [
+            {"version": r["version"],
+             "requires": [{"package": q["package"], "range": dict(q["range"])} for q in r.get("requires") or ()]}
+            for r in rec.get("versions", ())]
     yanked_keys = yanks.yanked_keys(st)
     yanked = set()
     for (eco, name), texts in releases.items():
-        for t in texts:
+        for r in texts:
+            t = r["version"]
             if (eco, name, versions.parse(eco, t)) in yanked_keys:
                 yanked.add((eco, name, t))
     advisories = {aid: dict(a, ecosystem=a.get("ecosystem", "plain")) for aid, a in st.items("advisories")}
