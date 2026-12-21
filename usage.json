@@ -1,0 +1,15 @@
+{
+  "workspace": "C:\\dev\\band-work\\full-3",
+  "sessions": 7,
+  "models": {
+    "claude-sonnet-5-5": {
+      "input": 4552,
+      "cache_write": 5190429,
+      "cache_read": 383132857,
+      "output": 1719013,
+      "first": "2026-12-20T19:30:06.571Z",
+      "last": "2026-12-21T10:12:54.552Z",
+      "sessions": 7
+    }
+  }
+}
