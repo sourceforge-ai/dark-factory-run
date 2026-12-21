@@ -31,6 +31,7 @@ better    Choose which slots to open and which version each opens.  A (deploymen
           share it.  The result is compared with the baseline's plan on the same value and the better of
           the two is returned.
 """
+import gc
 import heapq
 import os
 import time
@@ -46,7 +47,7 @@ BIG_WORLD_PAIRS = 3000       # above this many exposed pairs, keep fewer candida
 MAX_OPTIONS = 8              # companion versions tried per requirement
 MAX_EXTRA = 5                # most companions added to one forced upgrade
 NODE_CAP = 500               # search nodes per completion
-TIME_BUDGET = 0.45           # seconds after which the rule-4 fill stops looking
+TIME_BUDGET = 0.25           # seconds after which the rule-4 fill stops looking
 PRUNE_ABOVE = 60000          # class x pair evaluations above which dominated classes are dropped
 
 
@@ -55,17 +56,25 @@ def plan(day, slots, deployments, exposures, releases, advisories, yanked=frozen
     strategy = strategy or os.environ.get("PLANNER_STRATEGY") or DEFAULT_STRATEGY
     if slots <= 0:
         return []
-    ctx = _Context(day, deployments, exposures, releases, advisories, yanked, frozen)
-    if not ctx.pairs:
-        return []
-    if strategy == "baseline":
-        return ctx.out(ctx.baseline(slots))
-    mine = ctx.better(slots)
-    if len(ctx.entries) <= GUARD_MAX_EXPOSURES:
-        base = ctx.baseline(slots)
-        if ctx.plan_value(base) > ctx.plan_value(mine):
-            return ctx.out(base)
-    return ctx.out(mine)
+    # the planner allocates many small objects; with a big service heap the cyclic collector would rescan
+    # everything several times during one plan, so it is paused for the call
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        ctx = _Context(day, deployments, exposures, releases, advisories, yanked, frozen)
+        if not ctx.pairs:
+            return []
+        if strategy == "baseline":
+            return ctx.out(ctx.baseline(slots))
+        mine = ctx.better(slots)
+        if len(ctx.entries) <= GUARD_MAX_EXPOSURES:
+            base = ctx.baseline(slots)
+            if ctx.plan_value(base) > ctx.plan_value(mine):
+                return ctx.out(base)
+        return ctx.out(mine)
+    finally:
+        if was_enabled:
+            gc.enable()
 
 
 class _Package:
