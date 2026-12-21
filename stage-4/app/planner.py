@@ -1,13 +1,13 @@
 """Item H4: the patch planner for stage 3 (stage-3 "Requirements", "Plans", "A starting policy"; stage-2 slots, yanks, freezes).
 
 plan(day, slots, deployments, exposures, releases, advisories, yanked=frozenset(), frozen=frozenset(),
-     strategy=None) -> [{"deployment_id", "ecosystem", "package", "version"}]
+     accepted=frozenset(), strategy=None) -> [{"deployment_id", "ecosystem", "package", "version"}]
 
 Pure.  A package is KEY = (ecosystem, name).  deployments {id: {criticality, windows, packages: {KEY: text}}};
 exposures = the open section-9 dicts (with ecosystem and package; "via" is ignored);
 releases {KEY: [{"version": text, "requires": [{"package", "range": {"introduced", "fixed"}}]}]} (bare texts tolerated);
 advisories {id: {ecosystem, package, ranges, severity, exploited_day}}; yanked = {(ecosystem, package, text)};
-frozen = {deployment id} frozen on `day`.  Versions compare in the ecosystem's order (app.versions);
+frozen = {deployment id} frozen on `day`; accepted = {(deployment id, advisory id)} accepted on `day` (left off, as in stage-4 "Accepted risk").  Versions compare in the ecosystem's order (app.versions);
 an upgrade names the release text as released.
 
 Slots: the upgrades of one wren/heron/crane package to the same version share one slot; every plain
@@ -52,10 +52,14 @@ PRUNE_ABOVE = 60000          # class x pair evaluations above which dominated cl
 
 
 def plan(day, slots, deployments, exposures, releases, advisories, yanked=frozenset(), frozen=frozenset(),
-         strategy=None):
+         accepted=frozenset(), strategy=None):
     strategy = strategy or os.environ.get("PLANNER_STRATEGY") or DEFAULT_STRATEGY
     if slots <= 0:
         return []
+    if accepted:
+        # stage 4: an exposure accepted on the plan's day is off the starting list, does not count for rule 4
+        # and has no value; the deployment's other exposures and rule 3 still see its package as it is
+        exposures = [e for e in exposures if (e["deployment_id"], e["advisory_id"]) not in accepted]
     # the planner allocates many small objects; with a big service heap the cyclic collector would rescan
     # everything several times during one plan, so it is paused for the call
     was_enabled = gc.isenabled()
