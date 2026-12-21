@@ -1,0 +1,5 @@
+# Item F tests (dashboard), test author: implementer-backup
+stage-2/tests/test_dashboard.py (+ tests/cdp.py, a stdlib DevTools-protocol driver). Run from stage-2/: python -m unittest tests.test_dashboard
+- DashboardHttp (7 tests): /dashboard 200 text/html without token, names every data-testid, no external hosts, data endpoints still need tokens.
+- DashboardBrowser (9 tests, skipped only when no Chromium/Edge is found; headless Edge exists on this machine): wrong/feed/scanner/team token -> dashboard-error and nothing summary-*/exposure-* visible; ops token -> five summary values equal GET /summary, first 50 rows equal GET /exposures?limit=50 (ids, "<eco> <package>", version, fix_by, state exploited>overdue>open); ecosystem select options and filtering; refresh keeps token+filter and sees new data; no request leaves 127.0.0.1:<port>.
+- The browser tests build a fleet with ecosystems (heron, wren, crane), so they need items A and B too; against the current tree they fail at the first release with ecosystem. Harness checked against a throwaway dashboard (not committed): CDP driver, visibility checks, ordering, token flows work.
