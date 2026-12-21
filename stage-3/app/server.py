@@ -4,7 +4,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote
 
-from . import admin, dashboard
+from . import admin, dashboard, history
 from .api import ApiError, bad, is_day
 from .domain import ROUTES
 from .store import Journal, State, export_doc, parse_export
@@ -108,6 +108,8 @@ class Service:
                     snap = parse_export(body)
                     if snap is None:
                         raise bad("not an export of this service")
+                    if "hist_meta" not in snap["data"]:
+                        snap = history.seed(snap)
             except RecursionError:
                 raise bad("too deep")
             self.journal.rewrite({"t": "load", "snap": snap})

@@ -43,3 +43,15 @@ def from_stage1(snap):
                                  **{k: v for k, v in u.items() if k != "deployment_id"})
                             for u in plan.get("upgrades") or ()]
     return snap
+
+
+def from_stage2(snap):
+    """Stage-2 state (or a stage-1 one already passed through from_stage1) -> stage-3 shapes: every release
+    requires nothing ("requires": []). The as_of floor (the document's highest day) is set by history.seed in
+    the import path, because a document without "hist_meta" counts as an older-stage import. Idempotency
+    records stay untouched (no "requires"/"via" in replayed bodies)."""
+    snap = copy.deepcopy(snap)
+    for rec in (snap["data"].get("releases") or {}).values():
+        for entry in rec.get("versions") or ():
+            entry.setdefault("requires", [])
+    return snap

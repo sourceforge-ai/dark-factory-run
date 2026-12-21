@@ -8,7 +8,7 @@ severity, exploited_day).
 import bisect
 import re
 
-from . import versions
+from . import history, versions
 from .api import ApiError, bad, not_found
 
 COLL = "exposures"
@@ -59,6 +59,7 @@ class _Cache:
         self.contrib_day = None
         self.dirty = set(self.by_dep)
         self.sum_adv_ver = None
+        self.req = {}         # (ecosystem, package, version text) -> names the running release requires
 
     def add(self, dep, adv):
         self.by_dep.setdefault(dep, set()).add(adv)
@@ -95,7 +96,44 @@ def cache(state):
     return c
 
 
+def _requires(state, c, eco, pkg, text):
+    k = (eco, pkg, text)
+    r = c.req.get(k)
+    if r is None:
+        from . import catalog
+        r = c.req[k] = tuple(q["package"] for q in catalog.requires_of(state, eco, pkg, text))
+    return r
+
+
+def via_map(state, c, packages):
+    """{(ecosystem, package): [top-level package names reaching it]} for what a deployment runs: edges are the
+    requirements of the running releases between run packages of one ecosystem, followed whether or not their
+    range holds; top-level = required by no other run package; a top-level reaches itself."""
+    nodes = {(p.get("ecosystem", "plain"), p["package"]): p["version"] for p in packages}
+    edges, has_in = {}, set()
+    for n, text in nodes.items():
+        out = [(n[0], r) for r in _requires(state, c, n[0], n[1], text) if (n[0], r) in nodes]
+        edges[n] = out
+        has_in.update(out)
+    reach = {}
+    for top in nodes:
+        if top in has_in:
+            continue
+        seen, todo = {top}, [top]
+        while todo:
+            for m in edges[todo.pop()]:
+                if m not in seen:
+                    seen.add(m)
+                    todo.append(m)
+        for m in seen:
+            reach.setdefault(m, []).append(top[1])
+    for v in reach.values():
+        v.sort()
+    return reach
+
+
 def _sync_deployment(state, c, dep_id, day):
+    h = history.hist(state)
     dep = state.peek("deployments", dep_id)
     want = {}
     for p in (dep.get("packages") or ()) if dep else ():
@@ -108,18 +146,25 @@ def _sync_deployment(state, c, dep_id, day):
                     want[aid] = (p, sev)
     have = set(c.by_dep.get(dep_id, ()))
     for aid in have - want.keys():
+        old = state.peek(COLL, key(dep_id, aid))
+        history.close_instance(state, h, dep_id, aid, old["h"], day)
         state.delete(COLL, key(dep_id, aid))
         c.remove(dep_id, aid)
+    vm = via_map(state, c, dep["packages"]) if want else None
     for aid, (p, sev) in want.items():
         k = key(dep_id, aid)
         old = state.peek(COLL, k) if aid in have else None
+        eco = p.get("ecosystem", "plain")
+        via = vm.get((eco, p["package"]), [])
         if old is None:
-            state.put(COLL, k, {"deployment_id": dep_id, "advisory_id": aid,
-                                "ecosystem": p.get("ecosystem", "plain"), "package": p["package"],
-                                "version": p["version"], "opened_day": day, "fix_by": fix_by(day, sev)})
+            rec = {"deployment_id": dep_id, "advisory_id": aid, "ecosystem": eco, "package": p["package"],
+                   "version": p["version"], "opened_day": day, "fix_by": fix_by(day, sev), "via": via}
+            rec["h"] = history.open_instance(state, h, rec, p["version"], via, day)
+            state.put(COLL, k, rec)
             c.add(dep_id, aid)
-        elif old["version"] != p["version"]:
-            state.put(COLL, k, dict(old, version=p["version"]))
+        elif old["version"] != p["version"] or old.get("via") != via:
+            history.update_instance(state, h, dep_id, aid, old["h"], day, p["version"], via)
+            state.put(COLL, k, dict(old, version=p["version"], via=via))
     c.dirty.add(dep_id)
 
 
@@ -147,12 +192,13 @@ def on_change(state, day, deployment_id=None, advisory_id=None):
 def _view(state, e, today):
     adv = state.peek("advisories", e["advisory_id"])
     return {"deployment_id": e["deployment_id"], "advisory_id": e["advisory_id"],
-            "ecosystem": e.get("ecosystem", "plain"), "package": e["package"], "version": e["version"], "opened_day": e["opened_day"],
+            "ecosystem": e.get("ecosystem", "plain"), "package": e["package"], "version": e["version"],
+            "via": e.get("via", []), "opened_day": e["opened_day"],
             "fix_by": e["fix_by"], "exploited": adv["exploited_day"] is not None,
             "overdue": today > e["fix_by"]}
 
 
-_PARAMS = {"deployment_id", "limit", "after", "ecosystem"}
+_PARAMS = {"deployment_id", "limit", "after", "ecosystem", "as_of"}
 
 
 def validate_list(ctx, params, body):
@@ -170,6 +216,7 @@ def validate_list(ctx, params, body):
         parts = q["after"][0].split("/")
         if len(parts) != 2 or not all(_ID.fullmatch(x) for x in parts):
             raise bad("after must be <deployment_id>/<advisory_id>")
+    history.parse_as_of(ctx)
 
 
 def get_list(ctx, caller, params, body):
@@ -184,6 +231,13 @@ def get_list(ctx, caller, params, body):
     after = tuple(q["after"][0].split("/")) if "after" in q else None
     c = cache(st)
     eco = q["ecosystem"][0] if "ecosystem" in q else None
+    as_of = history.parse_as_of(ctx)
+    if as_of is not None:
+        mine = None
+        if caller.role == "team":
+            mine = {k for k, d in st.items("deployments") if d["team_id"] == caller.team_id}
+        page, more = history.list_as_of(st, as_of, only, mine, eco, limit, after)
+        return 200, {"exposures": page, "has_more": more}
     if only is not None:
         keys = sorted((only, a) for a in c.by_dep.get(only, ()) if eco is None or c.adv_eco[a] == eco)
         i = bisect.bisect_right(keys, after) if after else 0
@@ -212,6 +266,9 @@ def open_views(state):
 
 def get_summary(ctx, caller, params, body):
     st, today = ctx.state, ctx.state.day
+    as_of = history.parse_as_of(ctx)
+    if as_of is not None:
+        return 200, history.summary_as_of(st, as_of)
     c = cache(st)
     if c.contrib_day != today or c.sum_adv_ver != c.adv_ver:
         c.dirty = set(c.by_dep) | set(c.contrib)

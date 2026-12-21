@@ -27,3 +27,18 @@ tests/test_planner.py asserts strictly rules 3 and 4 (every upgrade closes at le
 
 ### Planner (item C; notes/stage-2/C.md)
 `app/planner.py` `plan(day, slots, deployments, exposures, releases, advisories, yanked, frozen)`, pure, packages keyed (ecosystem, name), versions in ecosystem order. Slots: plain upgrade = 1 slot; wren/heron/crane (package, version) = 1 slot for any number of deployments. `PLANNER_STRATEGY=baseline|better`. better = greedy slot opening by marginal net gain (weight closed minus weight newly opened, 7-day horizon) with a version class representative every deployment can reach; also compared with the baseline's plan. Quarter loss lower than baseline on average at every slot level (-0.9% .. -5.3%), worse on 4 of 60 runs by <=0.75%. Largest world plans in <0.5 s. `plans.py` only builds the inputs.
+
+## Stage 3: via and the past (H2/H3)
+- `app/history.py`: journaled collections `exp_hist` (one record per interval an exposure was open, with
+  [from_day, version, via] segments), `dep_hist` (scan and change records per deployment; a scan equal to the
+  one before stores `packages: null`), `hist_meta` (`floor` = highest day of an imported document). The `Hist`
+  index (sorted instance keys, per-deployment bisect arrays) is derived and rebuilt when `state.epoch` changes.
+  No per-day snapshots, so memory grows with changes, not with days.
+- Live `exposures` records carry `via` and `h` (their `exp_hist` instance). `via` = top-level run packages
+  reaching the package over `catalog.requires_of` edges of the RUNNING releases between run packages of one
+  ecosystem (ranges ignored, D1); recomputed whenever a deployment is synced.
+- as_of is validated by `history.parse_as_of` (canonical digits, floor <= as_of <= highest day) after the
+  other query checks; answers are computed from history only, summary cached per (history, advisories) version.
+- Invariants: an instance is open at D iff opened_day <= D < closed_day; at most one instance of a pair is open
+  at a time. Import of a document without `hist_meta` (stage 1/2) is seeded by `history.seed`; reset writes
+  `hist_meta`. `State.rollback` bumps the epoch only when something was written.

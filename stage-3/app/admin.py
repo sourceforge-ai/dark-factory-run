@@ -33,7 +33,7 @@ def build_world(body):
             raise bad("bad deployment")
         deps[d["deployment_id"]] = dict(d, packages=[], last_scan_day=None)
     return {"data": {"teams": teams, "deployments": deps, "tokens": tokens,
-                     "tokens_seen": {t: 1 for t in tokens}},
+                     "tokens_seen": {t: 1 for t in tokens}, "hist_meta": {"floor": {"day": 0}}},
             "day": 0, "idem": []}
 
 
