@@ -2,10 +2,10 @@
 
   "exp_hist"  key dep\\0adv\\0%08d -> one record per maximal run of an exposure:
               {deployment_id, advisory_id, ecosystem, package, opened_day, closed_day | None,
-               segments: [[from_day, version, via], ...], tx_from, tx_to, late}
+               segments: [[from_day, version, via], ...], tx_from, tx_to, late_day, tx_day}
               open at the end of day D when opened_day <= D < closed_day; version/via = last segment with
               from_day <= D. tx_from/tx_to are acceptance numbers (seq): a late scan supersedes the rows it
-              changes (tx_to = its seq) and writes new ones (tx_from = its seq, late = 1), so `known` can still
+              changes (tx_to = its seq) and writes new ones (tx_from = its seq, late_day = the late scan's day), so `known` can still
               see the old ones. Plain reads use rows with tx_to null.
   "dep_hist"  key dep\\0%08d (arrival number per deployment) -> {"k": "s", day, seq, packages | null (= as the
               scan that arrived before)} for a scan, {"k": "c", day, criticality, windows} for a change.
@@ -84,28 +84,36 @@ class Hist:
         self.epoch = state.epoch
         self.ver = 0
         self.inst, self.nxt, self.deps = [], {}, {}
+        self.rec = {}            # row key tuple -> the stored record (kept in step with every write)
         self.pair_rows, self.by_adv = {}, {}
         self.open_now, self.recent_closed = set(), []
-        self.txlog = []
+        self.txday = {}          # late scan day -> [(seq, pair)] pairs it created or superseded
         for k, e in state.items(EXP_H):
             idx = int(k[-8:])
             t = (e["deployment_id"], e["advisory_id"], idx)
             p = t[:2]
             self.inst.append(t)
+            self.rec[t] = e
             self.nxt[p] = max(self.nxt.get(p, 0), idx + 1)
+            if p not in self.pair_rows:
+                self.by_adv.setdefault(t[1], []).append(p)
             self.pair_rows.setdefault(p, []).append(idx)
-            self.by_adv.setdefault(t[1], []).append(t)
-            if e.get("late") and e.get("tx_from"):
-                self.txlog.append((e["tx_from"], t))
             if e.get("tx_to") is not None:
-                self.txlog.append((e["tx_to"], t))
+                pass
             elif e["closed_day"] is None:
                 self.open_now.add(t)
             else:
                 self.recent_closed.append((e["closed_day"], t))
         self.inst.sort()
+        for t in self.inst:      # in row order, so each (seq, pair) lands once per late day, in seq order per day
+            e = self.rec[t]
+            if e.get("late_day") is not None:
+                self.tx(e["late_day"], e["tx_from"], t[:2])
+            if e.get("tx_to") is not None:
+                self.tx(e["tx_day"], e["tx_to"], t[:2])
+        for lst in self.txday.values():
+            lst.sort()
         self.recent_closed.sort()
-        self.txlog.sort()
         for k, e in sorted(state.items(DEP_H)):
             self.dep(k.split("\x00")[0]).add(e)
         rs = sorted(state.items(RISE))
@@ -120,6 +128,11 @@ class Hist:
         self.tab = ([], [], [], [])
         self.valid = 0
         self.ksum, self.ksumkey = {}, None
+
+    def tx(self, day, seq, pair):
+        lst = self.txday.setdefault(day, [])
+        if not lst or lst[-1] != (seq, pair):
+            lst.append((seq, pair))
 
     def dep(self, dep_id):
         d = self.deps.get(dep_id)
@@ -209,20 +222,22 @@ def record_flag(state, adv_id, since):
     _done(state, h, since)
 
 
-def _new_row(state, h, dep, adv, eco, pkg, opened, closed, segments, seq, late):
+def _new_row(state, h, dep, adv, eco, pkg, opened, closed, segments, seq, late_day=None):
     p = (dep, adv)
     idx = h.nxt.get(p, 0)
     h.nxt[p] = idx + 1
     t = (dep, adv, idx)
     row = {"deployment_id": dep, "advisory_id": adv, "ecosystem": eco, "package": pkg, "opened_day": opened,
            "closed_day": closed, "segments": segments, "tx_from": seq, "tx_to": None}
-    if late:
-        row["late"] = 1
-        h.txlog.append((seq, t))
+    if late_day is not None:
+        row["late_day"] = late_day
+        h.tx(late_day, seq, p)
     state.put(EXP_H, _ikey(dep, adv, idx), row)
+    h.rec[t] = state.peek(EXP_H, _ikey(dep, adv, idx))
     bisect.insort(h.inst, t)
     h.pair_rows.setdefault(p, []).append(idx)
-    h.by_adv.setdefault(adv, []).append(t)
+    if idx == 0:
+        h.by_adv.setdefault(adv, []).append(p)
     if closed is None:
         h.open_now.add(t)
     else:
@@ -233,7 +248,7 @@ def _new_row(state, h, dep, adv, eco, pkg, opened, closed, segments, seq, late):
 def open_instance(state, h, rec, version, via, day):
     """In-place open of the current run (the request is the latest in moment order)."""
     idx = _new_row(state, h, rec["deployment_id"], rec["advisory_id"], rec["ecosystem"], rec["package"],
-                   rec["opened_day"], None, [[day, version, via]], state.cur_seq, False)
+                   rec["opened_day"], None, [[day, version, via]], state.cur_seq)
     _done(state, h, day)
     return idx
 
@@ -247,6 +262,7 @@ def update_instance(state, h, dep, adv, idx, day, version, via):
     if not seg or seg[-1][1:] != [version, via]:
         seg.append([day, version, via])
     state.put(EXP_H, k, e)
+    h.rec[(dep, adv, idx)] = state.peek(EXP_H, k)
     _done(state, h, day)
 
 
@@ -255,6 +271,7 @@ def close_instance(state, h, dep, adv, idx, day):
     e = state.get(EXP_H, k)
     e["closed_day"] = day
     state.put(EXP_H, k, e)
+    h.rec[(dep, adv, idx)] = state.peek(EXP_H, k)
     h.open_now.discard((dep, adv, idx))
     bisect.insort(h.recent_closed, (day, (dep, adv, idx)))
     _done(state, h, day)
@@ -347,20 +364,21 @@ def late_scan(state, dep_id, pos, seq):
         p = (dep_id, aid)
         cur = []
         for idx in h.pair_rows.get(p, ()):
-            r = state.peek(EXP_H, _ikey(dep_id, aid, idx))
+            r = h.rec[(dep_id, aid, idx)]
             if r.get("tx_to") is None:
                 cur.append((idx, r))
         old = sorted([r["opened_day"], r["closed_day"], r["segments"]] for _, r in cur)
         if old == sorted(runs):
             continue
         for idx, r in cur:
-            state.put(EXP_H, _ikey(dep_id, aid, idx), dict(r, tx_to=seq))
+            state.put(EXP_H, _ikey(dep_id, aid, idx), dict(r, tx_to=seq, tx_day=day))
+            h.rec[(dep_id, aid, idx)] = state.peek(EXP_H, _ikey(dep_id, aid, idx))
             t = (dep_id, aid, idx)
             h.open_now.discard(t)
-            h.txlog.append((seq, t))
+            h.tx(day, seq, (dep_id, aid))
         live_idx = None
         for o, cl, segs in runs:
-            live_idx = _new_row(state, h, dep_id, aid, eco, pkg, o, cl, segs, seq, True)
+            live_idx = _new_row(state, h, dep_id, aid, eco, pkg, o, cl, segs, seq, day)
         live = state.peek(COLL, exposures.key(dep_id, aid))
         if runs and runs[-1][1] is None:
             o, _, segs = runs[-1]
@@ -493,7 +511,7 @@ def list_as_of(state, as_of, only, mine, eco, limit, after, cut=None):
         if mine is not None and dep not in mine:
             i = bisect.bisect_right(inst, (dep, "\x7f", _BIG), i)
             continue
-        e = state.peek(EXP_H, _ikey(dep, adv, idx))
+        e = h.rec[(dep, adv, idx)]
         if not _open(e, as_of) or not _vis(e, cut) or (eco is not None and e["ecosystem"] != eco):
             continue
         _, version, via = _segment(e, as_of)
@@ -544,7 +562,7 @@ def _fill(state, h, lo, hi):
     size = hi + 2
     dn, do, de, dr = [0] * size, [0] * size, [0] * size, [0] * size
     for t in todo:
-        e = state.peek(EXP_H, _ikey(*t))
+        e = h.rec[t]
         if e.get("tx_to") is not None:
             continue
         a, b = max(e["opened_day"], lo), hi + 1 if e["closed_day"] is None else min(e["closed_day"], hi + 1)
@@ -573,7 +591,7 @@ def _fill(state, h, lo, hi):
     h.valid = hi + 1
 
 
-def summary_as_of(state, as_of, cut=None):
+def summary_as_of(state, as_of, cut=None, known=None):
     h = hist(state)
     if as_of >= h.valid:
         _fill(state, h, h.valid, state.day)
@@ -585,28 +603,50 @@ def summary_as_of(state, as_of, cut=None):
             h.ksum, h.ksumkey = {}, key
         delta = h.ksum.get((as_of, cut))
         if delta is None:
-            delta = h.ksum[(as_of, cut)] = _delta(state, h, as_of, cut)
+            delta = h.ksum[(as_of, cut)] = _delta(state, h, as_of, cut, known)
         tot = [a + b for a, b in zip(tot, delta)]
     return {"day": as_of, "open_exposures": tot[0], "overdue": tot[1], "exploited_open": tot[2], "risk": tot[3]}
 
 
-def _delta(state, h, as_of, cut):
-    """known - plain for the rows whose visibility or exploited flag differ."""
-    keys = set()
-    for _, t in h.txlog[bisect.bisect_left(h.txlog, (cut,)):]:
-        keys.add(t)
+def _delta(state, h, as_of, cut, known):
+    """known - plain for the pairs whose rows' visibility or exploited flag differ."""
+    pairs = set()
+    # a late scan accepted after the cut has a day within 14 of the highest day then, i.e. above known - 14;
+    # one dated after as_of changes nothing at as_of except through the pair's other rows (all rows of a pair
+    # are looked at below)
+    txday = h.txday
+    for day in range(max(0, known - 14), as_of + 1):
+        lst = txday.get(day)
+        if lst:
+            i = bisect.bisect_left(lst, (cut,))
+            if i < len(lst):
+                pairs.update([p for _, p in lst[i:]])
+    flagged = set()
     for _, aid in h.flags[bisect.bisect_left(h.flags, (cut,)):]:
         x = state.peek("advisories", aid)["exploited_day"]
         if x is not None and x <= as_of:
-            keys.update(h.by_adv.get(aid, ()))
+            flagged.add(aid)
+            pairs.update(h.by_adv.get(aid, ()))
+    rec, pair_rows = h.rec, h.pair_rows
     out = [0, 0, 0, 0]
-    for t in keys:
-        e = state.peek(EXP_H, _ikey(*t))
-        if not _open(e, as_of):
-            continue
-        for sign, c, vis in ((-1, None, _vis(e, None)), (1, cut, _vis(e, cut))):
-            if vis:
-                over, ex, w = _point(state, h, e, t[0], t[1], as_of, c)
+    for pair in pairs:
+        kv, pv = [], []
+        for i in pair_rows[pair]:
+            e = rec[pair + (i,)]
+            if e["opened_day"] <= as_of and (e["closed_day"] is None or as_of < e["closed_day"]):
+                tt = e.get("tx_to")
+                if tt is None:
+                    pv.append(e)
+                    if e.get("tx_from", 0) < cut:
+                        kv.append(e)
+                elif e.get("tx_from", 0) < cut <= tt:
+                    kv.append(e)
+        if pair[1] not in flagged and (len(kv) == len(pv) and (not kv or kv == pv or (
+                len(kv) == 1 and kv[0]["opened_day"] == pv[0]["opened_day"]))):
+            continue          # the same exposure on both sides: same weight, nothing to correct
+        for sign, c, vs in ((-1, None, pv), (1, cut, kv)):
+            for e in vs:
+                over, ex, w = _point(state, h, e, pair[0], pair[1], as_of, c)
                 out[0] += sign
                 out[1] += sign * over
                 out[2] += sign * ex
