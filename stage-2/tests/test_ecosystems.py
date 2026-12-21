@@ -218,9 +218,9 @@ class Ordering(EcoCase):
         self.assertEqual(self.dep()["packages"], body["deployment"]["packages"])
 
     def test_S3_team_sees_the_same_order(self):
-        for eco in ("wren", "crane"):
-            self.rel(eco, "libz", "1.0")
-        self.sc("d1", [("wren", "libz", "1.0"), ("crane", "libz", "1.0")])
+        self.rel("wren", "libz", "1.0.0")
+        self.rel("crane", "libz", "1.0")
+        self.sc("d1", [("wren", "libz", "1.0.0"), ("crane", "libz", "1.0")])
         self.assertEqual([p["ecosystem"] for p in self.dep("d1", T1)["packages"]], ["crane", "wren"])
 
 
