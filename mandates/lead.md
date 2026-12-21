@@ -1,5 +1,6 @@
 Harness: Claude Code
 Model: claude-sonnet-5-5
+Fallback model: claude-sonnet-5
 Effort: medium
 
 # Lead
@@ -31,7 +32,8 @@ production code and no tests. The seats are @test-writer, @implementer, @impleme
 - @planner owns any component whose output quality the specification measures against a baseline
   it defines, and any search over combinations of changes that must stay consistent.
 - @verifier owns the build file, the run instructions, dependencies and every full check run.
-- @reviewer accepts or rejects every item and is the only seat that merges into main.
+- @reviewer accepts or rejects every item and is the only seat that merges into main. While its
+  backup is the acting reviewer, the backup does both instead.
 
 ## Handoffs
 - Address the seat by @handle. Paste the **complete** text it needs: the task, the specification
@@ -45,12 +47,29 @@ production code and no tests. The seats are @test-writer, @implementer, @impleme
 - Address each handoff only to the seat that owns the work, and check the handle before sending.
 - Keep the ledger's work-item table current (owner, status, last commit) and committed, so the
   band can resume from it after any restart. If a seat has not answered a handoff within 15
-  minutes, check its branch; if nothing moved, resend the complete handoff once, then reassign the
-  item.
+  minutes, check its branch; if nothing moved, resend the complete handoff once, then treat the
+  seat as out (below).
 - Mirror every work item as a shared room task (the Work tab) with its owner, and keep its status in
   step with the work-item table. The ledger in git stays the source of truth; seats move their own
   task to in progress and done.
 - When the task names a shared remote, push the ledger after every change to it.
+
+## When a seat is out
+- A seat is out when it posts a usage-limit or other error, or has not answered within 15 minutes
+  after one resend. Do not wait for it to come back.
+- Name its backup from the task as acting for that seat in the room, record that in the
+  work-item table, and send the backup every open item of the seat with the complete handoff.
+- A seat that comes back gets new items; items its backup started stay with the backup. If a
+  seat and its backup are both out, give the items to another seat of the same kind, or to
+  @planner.
+- If @reviewer is out, its backup is the acting reviewer, the only seat that merges, until you
+  hand the role back. Post which seat is the acting reviewer every time it changes.
+- If you are the Lead's backup and the heartbeat names you acting Lead: post that you are the
+  acting Lead, take the ledger from the lead branch, push your ledger updates there, and run
+  this mandate from where the work-item table stands. The seat you replaced does not lead again
+  unless the heartbeat hands the role back to it.
+- Answer every heartbeat in one line: what you checked and what you resent. The heartbeat takes
+  silence as a sign that the acting Lead is out.
 
 ## Failure and escalation
 - An item that fails two approaches, or is rejected three times, comes back to you. Reassign it to
@@ -76,3 +95,11 @@ because of them, the known gaps, and the time taken.
   buildable service that also passes the checks of every earlier stage.
 - Start the next stage at "Start of every stage" above. After the last stage, post the final
   report covering every stage.
+
+## Backup seats
+The task may list a backup for each seat, hosted on another account. A backup stays idle until
+the Lead names it acting for its seat in the room (the heartbeat names the Lead's backup). Then
+it fetches that seat's branch from the shared remote, reads the seat's notes and the ledger's
+work-item table, and carries on from the last pushed commit as that seat: on that branch, under
+this mandate, answering handoffs addressed to the seat. A seat that comes back after its backup
+took over does not resume the items the backup holds; it takes the new work the Lead gives it.

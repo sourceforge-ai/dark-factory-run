@@ -48,3 +48,11 @@ never change the implementation or the tests.
 - Never edit a file you have not read in this session.
 - Leave full harness runs to @verifier so only one runs at a time.
 - Never ask the human anything and never wait for a human reply.
+
+## Backup seats
+The task may list a backup for each seat, hosted on another account. A backup stays idle until
+the Lead names it acting for its seat in the room (the heartbeat names the Lead's backup). Then
+it fetches that seat's branch from the shared remote, reads the seat's notes and the ledger's
+work-item table, and carries on from the last pushed commit as that seat: on that branch, under
+this mandate, answering handoffs addressed to the seat. A seat that comes back after its backup
+took over does not resume the items the backup holds; it takes the new work the Lead gives it.
