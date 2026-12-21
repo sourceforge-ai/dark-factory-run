@@ -32,7 +32,7 @@ A green suite can miss a requirement at the service boundary. In Stage 3, the pl
 
 After two unsuccessful approaches or three rejections on an item, Lead changes the approach, splits or reassigns the item, or records the blocker. For a silent seat, check its pushed branch after 15 minutes and resend the complete handoff once if it has not advanced. A replacement fetches the ledger and latest commits, confirms ownership in the room and resumes the first unfinished item. Only one Reviewer may merge at a time.
 
-For this run, a Windows scheduled task sent a Band heartbeat every 15 minutes. Configure the timer and seat mappings on the host when rebuilding. The repository contains the primary mandates. The dispatch named six backups and no dedicated Verifier backup. A reported five-hour provider limit triggered Lead failover four minutes after dispatch. A human later reassigned seats, and command approvals also required intervention.
+For this run, a Windows scheduled task sent a Band heartbeat every 15 minutes. Configure the timer and seat mappings on the host when rebuilding. `mandates/` holds a mandate for every seat in the room: the seven primaries, the six backups (the dispatch named no Verifier backup) and the Heartbeat. A backup follows its seat's mandate while acting; the heartbeat stops posting once the acting Lead posts its `FINAL REPORT`. A reported five-hour provider limit triggered Lead failover four minutes after dispatch. A human later reassigned seats, and command approvals also required intervention.
 
 ## 4. Measure delivery and cost
 

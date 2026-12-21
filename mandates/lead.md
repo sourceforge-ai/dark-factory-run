@@ -98,7 +98,8 @@ because of them, the known gaps, and the time taken.
 - From then on, an earlier stage folder never changes. Every stage folder stays a complete,
   buildable service that also passes the checks of every earlier stage.
 - Start the next stage at "Start of every stage" above. After the last stage, post the final
-  report covering every stage.
+  report covering every stage, starting with the words `FINAL REPORT`. The heartbeat stops
+  when it sees them, so use them only when the whole run is done.
 
 ## Backup seats
 The task may list a backup for each seat, hosted on another account. A backup stays idle until
