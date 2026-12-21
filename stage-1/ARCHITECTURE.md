@@ -4,3 +4,10 @@
 `app/planner.py`: `plan(day, slots, deployments, exposures, releases, advisories) -> [{"deployment_id","package","version"}]`, pure.
 deployments {id:{criticality,windows,packages:{pkg:ver}}}; exposures = open section-9 dicts; releases {pkg:[versions]}; advisories {id:{package,ranges,severity,exploited_day}}.
 tests/test_planner.py asserts strictly rules 3 and 4 (every upgrade closes at least one open exposure; count == min(slots, closable (deployment,package) pairs); inputs not mutated; large world < 1s) and quality (>= the section-14 policy on one-day worlds with shared windows and fix_by past or >= 60 days away; strictly better on two constructed worlds). tests/test_http_plans.py checks the same rules over HTTP.
+
+## W1 infrastructure (app/api.py, store.py, server.py, domain.py, admin.py)
+- Single global lock; each state change = one journal line (`$DATA_DIR/journal.log`, fsync before the response). Record `{"t":"req","ops":[["put",coll,key,value]|["del",coll,key]],"idem":[caller,key,fp,status,body]|null,"day":N|null}`; `{"t":"load","snap":...}` after reset/import (journal rewritten atomically). Replay applies ops only: nothing is recomputed (plans included). Torn/garbage tail is truncated at start.
+- State = collections of JSON values (`ctx.state.put/delete/get(copy)/peek(live, read-only)/items/keys/has/count`). Collections owned by W1: teams, deployments (base record + packages [] + last_scan_day None), tokens (token->caller), tokens_seen. Others (releases, advisories, exposures, plans...) are defined by their builders. Errors from a handler (status>=400 or ApiError) roll back its ops.
+- Request order in `Service.dispatch`: token 401, role 403, path ids 404 (deployment_id team-scoped, advisory_id), body JSON + `route.validate` 422, Idempotency-Key 422/replay/409 reuse, stale_time 409 (stored), handler. Highest day rises only on 200/201 of day-carrying routes. Idempotency scope = caller identity (feed/scanner/ops/team:<id>); fingerprint = method+path+params+canonical body.
+- Export doc: {format, version, snapshot{data,day,idem}, checksum sha256}; anything altered -> 422.
+- Decision: stdlib only (ThreadingHTTPServer), no dependencies.
