@@ -12,7 +12,7 @@ from tests.test_http_plans import DomainCase
 
 
 def xp(dep, adv, pkg, ver, opened, fix_by, exploited=False, overdue=False):
-    return {"deployment_id": dep, "advisory_id": adv, "ecosystem": "plain", "package": pkg, "version": ver,
+    return {"deployment_id": dep, "advisory_id": adv, "ecosystem": "plain", "package": pkg, "version": ver, "via": [pkg],
             "opened_day": opened, "fix_by": fix_by, "exploited": exploited, "overdue": overdue}
 
 
