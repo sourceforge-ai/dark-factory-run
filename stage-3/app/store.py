@@ -76,8 +76,10 @@ class State:
                 self.data[coll].pop(key, None)
             else:
                 self.data[coll][key] = old
+        touched = bool(self.undo)
         self.ops = self.undo = None
-        self.epoch += 1
+        if touched:
+            self.epoch += 1
 
     # snapshots
     def snapshot(self):

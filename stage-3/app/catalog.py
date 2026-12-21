@@ -12,7 +12,7 @@ State:
 Same-version lookups (`find_release`) use versions.parse keys, never text equality.
 Helpers for other items: pkey, find_release(state, eco, pkg, text), ecosystem_of(entry).
 """
-from . import exposures, versions
+from . import exposures, history, versions
 from .api import bad, conflict, fields, is_day, is_int, int_in, not_found
 
 _pkg = versions.valid_package
@@ -173,6 +173,9 @@ def get_deployment(ctx, caller, params, body):
     rec = ctx.state.get("deployments", params["deployment_id"])
     if rec is None:
         raise not_found("unknown deployment")
+    as_of = history.parse_as_of(ctx)
+    if as_of is not None:
+        return 200, {"deployment": history.deployment_as_of(ctx.state, rec, as_of)}
     return 200, {"deployment": _view(rec)}
 
 
@@ -200,6 +203,7 @@ def post_scan(ctx, caller, params, body):
                               for e in body["packages"]), key=lambda e: (e["ecosystem"], e["package"]))
     rec["last_scan_day"] = body["day"]
     st.put("deployments", rec["deployment_id"], rec)
+    history.record_scan(st, rec["deployment_id"], body["day"], st.peek("deployments", rec["deployment_id"])["packages"])
     exposures.on_change(st, body["day"], deployment_id=rec["deployment_id"])
     return 200, {"deployment": _view(rec)}
 
@@ -215,9 +219,11 @@ def post_change(ctx, caller, params, body):
     rec = st.get("deployments", params["deployment_id"])
     if rec is None:
         raise not_found("unknown deployment")
+    before = (rec["criticality"], rec["windows"])
     for k in ("criticality", "windows"):
         if k in body:
             rec[k] = body[k]
     st.put("deployments", rec["deployment_id"], rec)
+    history.record_change(st, rec["deployment_id"], before, body["day"], rec["criticality"], rec["windows"])
     exposures.on_change(st, body["day"], deployment_id=rec["deployment_id"])
     return 200, {"deployment": _view(rec)}
