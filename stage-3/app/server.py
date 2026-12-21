@@ -1,13 +1,14 @@
 """HTTP front end: one global lock, journal-before-response, replay at start."""
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote
 
 from . import admin, dashboard, history
 from .api import ApiError, bad, is_day
 from .domain import ROUTES
-from .store import Journal, State, export_doc, parse_export
+from .store import Journal, State, export_bytes, idem_body, parse_export
 
 KEY_OK = lambda k: 1 <= len(k) <= 200 and all(0x20 <= ord(c) <= 0x7E for c in k)
 
@@ -22,6 +23,10 @@ class Caller:
 class Ctx:
     def __init__(self, state, query, caller):
         self.state, self.query, self.caller = state, query, caller
+
+
+class RawJson(bytes):
+    """A response body that is already serialized JSON."""
 
 
 def err(status, code, message=""):
@@ -39,6 +44,16 @@ class Service:
             else:
                 self.state.replay(rec)
         self.routes = [(r.segs, r) for r in ROUTES.values()]
+        while self.state.refresh_one():       # compressed export blobs are ready before the first request
+            pass
+        threading.Thread(target=self.warm, daemon=True).start()
+
+    def warm(self):
+        """Keep the compressed export blobs current in small slices, so GET /_test/export stays fast."""
+        while True:
+            with self.lock:
+                busy = self.state.refresh_one()
+            time.sleep(0.005 if busy else 0.25)
 
     # -- helpers
     @staticmethod
@@ -98,7 +113,7 @@ class Service:
 
     def test_endpoint(self, method, path, raw):
         if path == "/_test/export" and method == "GET":
-            return 200, export_doc(self.state)
+            return 200, RawJson(export_bytes(self.state))
         if path in ("/_test/reset", "/_test/import") and method == "POST":
             body = self.parse(raw)
             try:
@@ -114,6 +129,8 @@ class Service:
                 raise bad("too deep")
             self.journal.rewrite({"t": "load", "snap": snap})
             self.state.load(snap)
+            while self.state.refresh_one():       # import may take 10 s; the next export is then fast
+                pass
             return 204, None
         return err(404, "not_found")
 
@@ -154,7 +171,7 @@ class Service:
             if prev:
                 if prev[0] != fp:
                     raise ApiError(409, "idempotency_key_reuse", "key used for another request")
-                return prev[1], prev[2]
+                return prev[1], idem_body(st, prev[2])
         st.begin()
         try:
             if route.day and body["day"] < st.day:
@@ -174,7 +191,10 @@ class Service:
                 new_day = body["day"]
             entry = None
             if route.idempotent and status != 501:
-                entry = [caller.ident, key, fp, status, out]
+                stored = out
+                if route.pattern == "/plans" and status == 201:
+                    stored = {"$plan": str(out["plan"]["day"])}     # the plan itself is kept in "plans"
+                entry = [caller.ident, key, fp, status, stored]
             ops = st.ops
             if ops or entry or new_day is not None:
                 self.journal.append({"t": "req", "ops": ops, "idem": entry, "day": new_day})
@@ -185,7 +205,7 @@ class Service:
             raise
         if True:
             if entry:
-                st.idem[(entry[0], entry[1])] = [fp, status, out]
+                st.idem[(entry[0], entry[1])] = [fp, status, entry[4]]
             if new_day is not None:
                 st.day = new_day
         return status, out
@@ -210,8 +230,9 @@ def make_handler(service):
                                               self.headers.get("Idempotency-Key"), raw)
             except Exception:
                 status, body = err(500, "internal", "internal error")
-            html = isinstance(body, bytes)
-            data = body if html else b"" if body is None else json.dumps(body).encode()
+            raw_json = isinstance(body, RawJson)
+            html = isinstance(body, bytes) and not raw_json
+            data = body if isinstance(body, bytes) else b"" if body is None else json.dumps(body).encode()
             self.send_response(status)
             if body is not None:
                 self.send_header("Content-Type", "text/html; charset=utf-8" if html else "application/json")
