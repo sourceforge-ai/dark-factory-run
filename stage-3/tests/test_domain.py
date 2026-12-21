@@ -43,7 +43,7 @@ class DomainCase(ServerCase):
 
 class Releases(DomainCase):
     def test_R16_shape(self):
-        self.assertEqual(self.release(version="1.2.0", day=0), (201, {"release": {"ecosystem": "plain", "package": "libz", "version": "1.2.0", "day": 0}}))
+        self.assertEqual(self.release(version="1.2.0", day=0), (201, {"release": {"ecosystem": "plain", "package": "libz", "version": "1.2.0", "day": 0, "requires": []}}))
 
     def test_R16_duplicate_409_any_day_any_key(self):
         self.release()
@@ -487,7 +487,7 @@ class StaleTime(DomainCase):
 class MoreReleasesAdvisories(DomainCase):
     def test_R23_release_day_is_the_request_day_and_response_has_exact_keys(self):
         st, body = self.release(package="a-b", version="12.0.3", day=77)
-        self.assertEqual((st, body), (201, {"release": {"ecosystem": "plain", "package": "a-b", "version": "12.0.3", "day": 77}}))
+        self.assertEqual((st, body), (201, {"release": {"ecosystem": "plain", "package": "a-b", "version": "12.0.3", "day": 77, "requires": []}}))
 
     def test_R23_duplicate_is_per_package_and_exact_version(self):
         self.release(version="1.0.0")

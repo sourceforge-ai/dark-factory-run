@@ -62,7 +62,7 @@ class EcoCase(ServerCase):
 class EcosystemField(EcoCase):
     def test_S1_default_is_plain_and_every_record_carries_it(self):
         self.assertEqual(self.rel(None, "libz", "1.0.0", day=1),
-                         (201, {"release": {"ecosystem": "plain", "package": "libz", "version": "1.0.0", "day": 1}}))
+                         (201, {"release": {"ecosystem": "plain", "package": "libz", "version": "1.0.0", "day": 1, "requires": []}}))
         st, body = self.adv("A1", None, "libz", [{"introduced": None, "fixed": "1.2.0"}], day=2)
         self.assertEqual((st, body["advisory"]["ecosystem"], body["advisory"]["package"]), (201, "plain", "libz"))
         self.assertEqual(self.get("/advisories/A1", OPS)[1]["advisory"]["ecosystem"], "plain")
@@ -383,7 +383,7 @@ class SameVersion(EcoCase):
                        ("crane", "1.10+dfsg.1"), ("heron", "3.1.dev0"), ("heron", "2.0.post3")):
             with self.subTest(eco=eco, v=v):
                 st, body = self.rel(eco, "libz", v, day=4)
-                self.assertEqual((st, body), (201, {"release": {"ecosystem": eco, "package": "libz", "version": v, "day": 4}}))
+                self.assertEqual((st, body), (201, {"release": {"ecosystem": eco, "package": "libz", "version": v, "day": 4, "requires": []}}))
 
 
 class RangesInTheEcosystem(EcoCase):
