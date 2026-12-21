@@ -1,15 +1,24 @@
 {
-  "workspace": "C:\\dev\\band-work\\full-3",
-  "sessions": 7,
-  "models": {
-    "claude-sonnet-5-5": {
-      "input": 4552,
-      "cache_write": 5190429,
-      "cache_read": 383132857,
-      "output": 1719013,
-      "first": "2026-12-20T19:30:06.571Z",
-      "last": "2026-12-21T10:12:54.552Z",
-      "sessions": 7
-    }
+ "workspace": "2 team hosts, merged",
+ "sessions": 10,
+ "models": {
+  "claude-sonnet-5-5": {
+   "input": 4816,
+   "cache_write": 5609056,
+   "cache_read": 397183964,
+   "output": 1767893,
+   "first": "2026-12-20T19:28:27.289Z",
+   "last": "2026-12-21T10:12:54.552Z",
+   "sessions": 8
+  },
+  "claude-opus-5-5": {
+   "input": 360,
+   "cache_write": 1435130,
+   "cache_read": 31297414,
+   "output": 211958,
+   "first": "2026-12-20T19:31:01.153Z",
+   "last": "2026-12-21T10:13:03.999Z",
+   "sessions": 2
   }
+ }
 }
