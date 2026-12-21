@@ -52,9 +52,9 @@ class Stage1Server(Server):
 
 
 def strip_eco(o):
-    """Remove every "ecosystem" key (what stage 2 adds to stage-1 records)."""
+    """Remove every "ecosystem" key (what stage 2 adds to stage-1 records) and an empty "requires" (stage 3)."""
     if isinstance(o, dict):
-        return {k: strip_eco(v) for k, v in o.items() if k != "ecosystem"}
+        return {k: strip_eco(v) for k, v in o.items() if k != "ecosystem" and not (k == "requires" and v == [])}
     if isinstance(o, list):
         return [strip_eco(v) for v in o]
     return o

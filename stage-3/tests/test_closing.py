@@ -189,7 +189,7 @@ class RetryScope(DomainCase):
         t = self.post("/tokens", OPS, {"team_id": "t1", "token": "n1", "day": 1}, key="t")
         p = self.plan(day=1, slots=1, key="p")
         self.release(package="bump", day=30)
-        self.assertEqual(self.release(version="1.0.0", key="r"), (201, {"release": {"ecosystem": "plain", "package": "libz", "version": "1.0.0", "day": 0}}))
+        self.assertEqual(self.release(version="1.0.0", key="r"), (201, {"release": {"ecosystem": "plain", "package": "libz", "version": "1.0.0", "day": 0, "requires": []}}))
         self.assertEqual(self.post("/advisories/A1/exploited", FEED, {"day": 1}, key="e")[0], 200)
         self.assertEqual(self.scan(day=1, key="s"), s)
         self.assertEqual(self.post("/deployments/d1/changes", OPS, {"day": 1, "criticality": 4}, key="c"), c)
