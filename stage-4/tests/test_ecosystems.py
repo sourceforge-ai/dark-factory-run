@@ -638,7 +638,7 @@ class Stage1ShapesStillHold(EcoCase):
     def test_S19_stale_time_applies_with_ecosystems(self):
         self.rel("wren", "libz", "1.0.0", day=10)
         self.assertErr(self.rel("wren", "libz", "1.1.0", day=9), 409, "stale_time")
-        self.assertErr(self.sc("d1", [("wren", "libz", "1.0.0")], day=9), 409, "stale_time")
+        # stage 4: a scan of day 9 (highest 10) is accepted, scans may be 14 days late
 
     def test_S19_teams_see_ecosystems_in_their_own_deployments(self):
         self.rel("crane", "libz", "1.0")

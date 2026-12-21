@@ -55,3 +55,15 @@ def from_stage2(snap):
         for entry in rec.get("versions") or ():
             entry.setdefault("requires", [])
     return snap
+
+
+def from_stage3(snap):
+    """Stage-3 state (or an older one already passed through the earlier steps) -> stage-4 shapes: advisories
+    were never amended or withdrawn (amended_day, withdrawn_day null); there are no acceptances. Idempotency
+    records stay untouched, so replayed bodies carry no new keys. The document's own highest day is the floor
+    for scans and `known`; hist_meta of a stage-3 document is kept as it is."""
+    snap = copy.deepcopy(snap)
+    for adv in (snap["data"].get("advisories") or {}).values():
+        adv.setdefault("amended_day", None)
+        adv.setdefault("withdrawn_day", None)
+    return snap

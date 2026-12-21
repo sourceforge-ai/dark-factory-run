@@ -1,0 +1,6 @@
+# Item K6 — stage-3 import / stage-4 export (test-writer)
+File: stage-4/tests/test_import_stage3.py (33 tests; classes Import J1/J2, Floor J3/J4, Continues J5, Rejected J6, Own J7, Older J8).
+Documents are REAL: frozen stage-3 server (sibling stage-3/) driven through scenario3 (ecosystems, requires, exploit flag, change, token, yank, freeze, plan, stored refusals); stage-1/2 docs via the existing scenario helpers (needs sibling stage-1, stage-2).
+Spec reading (silent points, stated in file header): as_of alone is NOT floored after a stage-3 import (doc carries history); scans and `known` are floored at the document's highest day (4). J8 stage-2/stage-1 import: reads equal the old service's modulo new keys; no floor assertion for them.
+Tamper tests mutate the decoded doc (checksum, snapshot.day, token role, release version) because idem/exposures are zlib+base64 inside the doc.
+Validation: against the stage-3-behaviour stage-4 copy setup runs (frozen server starts, scenario asserts hold); 5 errors + 18 failures are the new features (amended_day, accepted_until, late scans, known, amendments, acceptances). A scratch stage-4 reference service does not exist yet, so passes of J7 are unverified.

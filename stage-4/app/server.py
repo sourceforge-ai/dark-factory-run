@@ -123,8 +123,8 @@ class Service:
                     snap = parse_export(body)
                     if snap is None:
                         raise bad("not an export of this service")
-                    if "hist_meta" not in snap["data"]:
-                        snap = history.seed(snap)
+                    if "seq" not in (snap["data"].get("hist_meta") or {}):
+                        snap = history.upgrade(snap)
             except RecursionError:
                 raise bad("too deep")
             self.journal.rewrite({"t": "load", "snap": snap})
@@ -174,7 +174,11 @@ class Service:
                 return prev[1], idem_body(st, prev[2])
         st.begin()
         try:
-            if route.day and body["day"] < st.day:
+            low = st.day - route.late
+            if route.late:
+                low = max(low, history.late_floor(st))
+            st.cur_seq = st.seq + 1
+            if route.day and body["day"] < low:
                 status, out = err(409, "stale_time", "day is lower than the highest accepted day")
             elif route.handler is None:
                 status, out = err(501, "not_implemented")
@@ -187,8 +191,10 @@ class Service:
                 st.rollback()
                 st.begin()
             new_day = None
-            if status in (200, 201) and route.day and body["day"] > st.day:
+            accepted = status in (200, 201) and route.day
+            if accepted and body["day"] > st.day:
                 new_day = body["day"]
+                history.note_rise(st, new_day, st.cur_seq)
             entry = None
             if route.idempotent and status != 501:
                 stored = out
@@ -197,7 +203,8 @@ class Service:
                 entry = [caller.ident, key, fp, status, stored]
             ops = st.ops
             if ops or entry or new_day is not None:
-                self.journal.append({"t": "req", "ops": ops, "idem": entry, "day": new_day})
+                self.journal.append({"t": "req", "ops": ops, "idem": entry, "day": new_day,
+                                     "seq": st.cur_seq if accepted else None})
             st.commit()
         except BaseException:
             if st.undo is not None:
@@ -208,6 +215,8 @@ class Service:
                 st.idem[(entry[0], entry[1])] = [fp, status, entry[4]]
             if new_day is not None:
                 st.day = new_day
+            if accepted:
+                st.seq = st.cur_seq
         return status, out
 
 

@@ -132,8 +132,9 @@ def post_advisory(ctx, caller, params, body):
         raise conflict("already_exists", "advisory exists")
     adv = {"advisory_id": body["advisory_id"], "ecosystem": eco_of(body), "package": body["package"],
            "ranges": body["ranges"], "severity": body["severity"], "likelihood": body["likelihood"],
-           "published_day": body["day"], "exploited_day": None}
+           "published_day": body["day"], "exploited_day": None, "amended_day": None, "withdrawn_day": None}
     st.put("advisories", adv["advisory_id"], adv)
+    history.record_advisory(st, adv["advisory_id"], body["day"], "p", adv["ranges"], adv["severity"])
     exposures.on_change(st, body["day"], advisory_id=adv["advisory_id"])
     return 201, {"advisory": adv}
 
@@ -142,15 +143,67 @@ def validate_day_only(ctx, params, body):
     fields(body, {"day": is_day})
 
 
-def post_exploited(ctx, caller, params, body):
-    st = ctx.state
-    adv = st.get("advisories", params["advisory_id"])
+def validate_exploited(ctx, params, body):
+    fields(body, {"day": is_day}, {"since": is_int})
+    if "since" in body and not 0 <= body["since"] <= body["day"]:
+        raise bad("since must be a day from 0 to day")
+
+
+def validate_amendment(ctx, params, body):
+    fields(body, {"day": is_day}, {"ranges": lambda v: isinstance(v, list) and 1 <= len(v) <= 10,
+                                   "severity": int_in(0, 100)})
+    if "ranges" not in body and "severity" not in body:
+        raise bad("ranges or severity required")
+    eco = ctx.state.peek("advisories", params["advisory_id"]).get("ecosystem", "plain")
+    for r in body.get("ranges", ()):
+        if versions.parse_range_in(eco, r) is None:
+            raise bad("invalid range")
+
+
+def _live_advisory(st, advisory_id):
+    adv = st.get("advisories", advisory_id)
     if adv is None:
         raise not_found("unknown advisory")
+    if adv.get("withdrawn_day") is not None:
+        raise conflict("withdrawn", "advisory is withdrawn")
+    return adv
+
+
+def post_amendment(ctx, caller, params, body):
+    st = ctx.state
+    adv = _live_advisory(st, params["advisory_id"])
+    if "ranges" in body:
+        adv["ranges"] = body["ranges"]
+    if "severity" in body:
+        adv["severity"] = body["severity"]
+    adv["amended_day"] = body["day"]
+    history.record_advisory(st, adv["advisory_id"], body["day"], "a", body.get("ranges"), body.get("severity"))
+    st.put("advisories", adv["advisory_id"], adv)
+    exposures.on_change(st, body["day"], advisory_id=adv["advisory_id"])
+    return 200, {"advisory": adv}
+
+
+def post_withdrawal(ctx, caller, params, body):
+    st = ctx.state
+    adv = _live_advisory(st, params["advisory_id"])
+    adv["withdrawn_day"] = body["day"]
+    history.record_advisory(st, adv["advisory_id"], body["day"], "w")
+    st.put("advisories", adv["advisory_id"], adv)
+    exposures.on_change(st, body["day"], advisory_id=adv["advisory_id"])
+    return 200, {"advisory": adv}
+
+
+def post_exploited(ctx, caller, params, body):
+    st = ctx.state
+    adv = _live_advisory(st, params["advisory_id"])
     if adv["exploited_day"] is not None:
         raise conflict("already_exploited", "advisory already flagged")
-    adv["exploited_day"] = body["day"]
+    since = body.get("since", body["day"])
+    if since < adv["published_day"]:
+        raise conflict("before_publication", "since is before the advisory was published")
+    adv["exploited_day"] = since
     st.put("advisories", adv["advisory_id"], adv)
+    history.record_flag(st, adv["advisory_id"], since)
     exposures.on_change(st, body["day"], advisory_id=adv["advisory_id"])
     return 200, {"advisory": adv}
 
@@ -199,13 +252,18 @@ def post_scan(ctx, caller, params, body):
     for e in body["packages"]:
         if find_release(st, eco_of(e), e["package"], e["version"]) is None:
             raise conflict("unknown_release", "%s %s %s is not released" % (eco_of(e), e["package"], e["version"]))
-    rec["packages"] = sorted(({"ecosystem": eco_of(e), "package": e["package"], "version": e["version"]}
-                              for e in body["packages"]), key=lambda e: (e["ecosystem"], e["package"]))
-    rec["last_scan_day"] = body["day"]
-    st.put("deployments", rec["deployment_id"], rec)
-    history.record_scan(st, rec["deployment_id"], body["day"], st.peek("deployments", rec["deployment_id"])["packages"])
-    exposures.on_change(st, body["day"], deployment_id=rec["deployment_id"])
-    return 200, {"deployment": _view(rec)}
+    packages = sorted(({"ecosystem": eco_of(e), "package": e["package"], "version": e["version"]}
+                       for e in body["packages"]), key=lambda e: (e["ecosystem"], e["package"]))
+    pos, after = history.record_scan(st, rec["deployment_id"], body["day"], packages, st.cur_seq)
+    if after == 0:                       # the latest scan of the deployment in moment order: it runs these
+        rec["packages"] = packages
+        rec["last_scan_day"] = body["day"]
+        st.put("deployments", rec["deployment_id"], rec)
+    if body["day"] >= st.day:
+        exposures.on_change(st, body["day"], deployment_id=rec["deployment_id"])
+    else:
+        history.late_scan(st, rec["deployment_id"], pos, st.cur_seq)
+    return 200, {"deployment": _view(st.peek("deployments", rec["deployment_id"]))}
 
 
 def validate_change(ctx, params, body):

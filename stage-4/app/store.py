@@ -7,7 +7,7 @@ import os
 import zlib
 
 FORMAT = "exposure-export"
-VERSION = 3          # stage 3; versions 1 and 2 are stage-1 and stage-2 exports (see migrate.py)
+VERSION = 4          # stage 4; versions 1-3 are older exports (see migrate.py)
 SHARDS = 256         # a collection is exported as up to SHARDS compressed blobs (see State.export_text)
 CHUNK = 128          # idempotency records per compressed blob
 # The primary data stays readable JSON in an export (small); the bulky derived/history collections and the
@@ -25,6 +25,8 @@ class State:
         self.idem = {}        # (caller, key) -> [fingerprint, status, body]
         self.ops = None
         self.undo = None
+        self.seq = 0          # acceptance counter: number of accepted day-carrying requests
+        self.cur_seq = 0      # the number the request being handled gets if it is accepted
         self.epoch = 0        # bumped when data changes behind the back of derived caches
         self.ver = {}         # collection -> number of writes
         self.shard_keys = {}  # (coll, shard) -> set of keys, kept in step with data
@@ -133,9 +135,11 @@ class State:
         while self.refresh_one():
             pass
         parts = []
-        for coll in sorted(self.data):
+        data = dict(self.data)
+        data["hist_meta"] = dict(data.get("hist_meta", {}), seq={"n": self.seq})
+        for coll in sorted(data):
             if coll in READABLE:
-                parts.append("%s:%s" % (json.dumps(coll), _canon(self.data[coll])))
+                parts.append("%s:%s" % (json.dumps(coll), _canon(data[coll])))
                 continue
             blobs = [self.blobs[(coll, sh)] for sh in range(SHARDS) if self.shard_keys.get((coll, sh))]
             if blobs:
@@ -151,12 +155,15 @@ class State:
 
     # snapshots
     def snapshot(self):
-        return {"data": self.data, "day": self.day,
+        data = dict(self.data)
+        data["hist_meta"] = dict(data.get("hist_meta", {}), seq={"n": self.seq})
+        return {"data": data, "day": self.day,
                 "idem": [[c, k] + v for (c, k), v in self.idem.items()]}
 
     def load(self, snap):
         self.data = snap["data"]
         self.day = snap["day"]
+        self.seq = ((snap["data"].get("hist_meta") or {}).get("seq") or {}).get("n", 0)
         self.idem = {(e[0], e[1]): [e[2], e[3], e[4]] for e in snap["idem"]}
         self.shard_keys, self.dirty, self.blobs = {}, set(), {}
         self.idem_blobs, self.idem_done = [], 0
@@ -174,6 +181,8 @@ class State:
             self.idem[(e[0], e[1])] = [e[2], e[3], e[4]]
         if rec.get("day") is not None:
             self.day = rec["day"]
+        if rec.get("seq"):
+            self.seq = rec["seq"]
 
 
 _MISSING = object()
@@ -241,7 +250,7 @@ def parse_export(doc):
         if not isinstance(doc, dict) or set(doc) != {"format", "version", "snapshot", "checksum"}:
             return None
         version = doc["version"]
-        if doc["format"] != FORMAT or isinstance(version, bool) or version not in (1, 2, VERSION):
+        if doc["format"] != FORMAT or isinstance(version, bool) or version not in (1, 2, 3, VERSION):
             return None
         snap = doc["snapshot"]
         if not isinstance(snap, dict) or set(snap) != {"data", "day", "idem"}:
@@ -265,7 +274,9 @@ def parse_export(doc):
             from . import migrate
             if version == 1:
                 snap = migrate.from_stage1(snap)
-            snap = migrate.from_stage2(snap)
+            if version < 3:
+                snap = migrate.from_stage2(snap)
+            snap = migrate.from_stage3(snap)
         return snap
     except RecursionError:
         return None
