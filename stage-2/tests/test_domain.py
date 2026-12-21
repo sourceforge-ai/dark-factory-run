@@ -43,7 +43,7 @@ class DomainCase(ServerCase):
 
 class Releases(DomainCase):
     def test_R16_shape(self):
-        self.assertEqual(self.release(version="1.2.0", day=0), (201, {"release": {"package": "libz", "version": "1.2.0", "day": 0}}))
+        self.assertEqual(self.release(version="1.2.0", day=0), (201, {"release": {"ecosystem": "plain", "package": "libz", "version": "1.2.0", "day": 0}}))
 
     def test_R16_duplicate_409_any_day_any_key(self):
         self.release()
@@ -64,7 +64,7 @@ class Advisories(DomainCase):
     def test_R17_shape(self):
         st, body = self.advisory(aid="A1", severity=75, likelihood=120, day=3)
         self.assertEqual(st, 201)
-        self.assertEqual(body, {"advisory": {"advisory_id": "A1", "package": "libz", "ranges": R12, "severity": 75,
+        self.assertEqual(body, {"advisory": {"advisory_id": "A1", "ecosystem": "plain", "package": "libz", "ranges": R12, "severity": 75,
                                              "likelihood": 120, "published_day": 3, "exploited_day": None}})
 
     def test_R17_package_need_not_be_released(self):
@@ -116,7 +116,7 @@ class Advisories(DomainCase):
         st, body = self.post("/advisories/A1/exploited", FEED, {"day": 9})
         self.assertEqual(st, 200)
         self.assertEqual(body["advisory"]["exploited_day"], 9)
-        self.assertEqual(set(body["advisory"]), {"advisory_id", "package", "ranges", "severity", "likelihood", "published_day", "exploited_day"})
+        self.assertEqual(set(body["advisory"]), {"advisory_id", "ecosystem", "package", "ranges", "severity", "likelihood", "published_day", "exploited_day"})
         self.assertErr(self.post("/advisories/A1/exploited", FEED, {"day": 10}), 409, "already_exploited")
         self.assertEqual(self.ok(self.get("/advisories/A1", OPS))["advisory"]["exploited_day"], 9)
         self.assertErr(self.post("/advisories/NOPE/exploited", FEED, {"day": 10}), 404, "not_found")
@@ -144,11 +144,11 @@ class Scans(DomainCase):
         st, body = self.scan(packages=(("libz", "1.0.0"), ("libq", "2.0.0")), day=4)
         self.assertEqual(st, 200)
         self.assertEqual(body, {"deployment": {"deployment_id": "d1", "team_id": "t1", "criticality": 3, "windows": body["deployment"]["windows"],
-                                               "packages": [{"package": "libq", "version": "2.0.0"}, {"package": "libz", "version": "1.0.0"}],
+                                               "packages": [{"ecosystem": "plain", "package": "libq", "version": "2.0.0"}, {"ecosystem": "plain", "package": "libz", "version": "1.0.0"}],
                                                "last_scan_day": 4}})
         self.assertEqual(sorted(body["deployment"]["windows"]), [0, 3])
         self.scan(packages=(("libz", "1.2.0"),), day=5)
-        self.assertEqual(self.dep()["packages"], [{"package": "libz", "version": "1.2.0"}])
+        self.assertEqual(self.dep()["packages"], [{"ecosystem": "plain", "package": "libz", "version": "1.2.0"}])
         self.assertEqual(self.dep()["last_scan_day"], 5)
         self.scan(packages=(), day=6)
         self.assertEqual(self.dep()["packages"], [])
@@ -177,7 +177,7 @@ class Scans(DomainCase):
         self.assertErr(self.scan(packages=(("libz", "1.0.0"), ("libz2", "1.0.0")), day=2), 409, "unknown_release")
         self.assertErr(self.scan(packages=(("libz", "9.9.9"),), day=2), 409, "unknown_release")
         d = self.dep()
-        self.assertEqual((d["packages"], d["last_scan_day"]), ([{"package": "libz", "version": "1.0.0"}], 1))
+        self.assertEqual((d["packages"], d["last_scan_day"]), ([{"ecosystem": "plain", "package": "libz", "version": "1.0.0"}], 1))
         self.assertEqual(self.get("/summary", OPS)[1]["day"], 1)           # refusal did not raise the day
 
     def test_R19_validation_failures(self):
@@ -208,9 +208,9 @@ class Scans(DomainCase):
         self.seed()
         self.plan(day=0, slots=5)
         self.post("/deployments/d1/changes", OPS, {"day": 1, "criticality": 4})
-        self.assertEqual(self.dep()["packages"], [{"package": "libz", "version": "1.0.0"}])
+        self.assertEqual(self.dep()["packages"], [{"ecosystem": "plain", "package": "libz", "version": "1.0.0"}])
         self.release(version="1.3.0", day=1)
-        self.assertEqual(self.dep()["packages"], [{"package": "libz", "version": "1.0.0"}])
+        self.assertEqual(self.dep()["packages"], [{"ecosystem": "plain", "package": "libz", "version": "1.0.0"}])
 
 
 class Changes(DomainCase):
@@ -239,7 +239,7 @@ class Changes(DomainCase):
         self.seed()
         self.post("/deployments/d1/changes", OPS, {"day": 2, "criticality": 5})
         d = self.dep()
-        self.assertEqual((d["packages"], d["last_scan_day"]), ([{"package": "libz", "version": "1.0.0"}], 0))
+        self.assertEqual((d["packages"], d["last_scan_day"]), ([{"ecosystem": "plain", "package": "libz", "version": "1.0.0"}], 0))
 
     def test_R21_change_does_not_move_fix_by_but_moves_weight(self):
         self.seed()
@@ -487,7 +487,7 @@ class StaleTime(DomainCase):
 class MoreReleasesAdvisories(DomainCase):
     def test_R23_release_day_is_the_request_day_and_response_has_exact_keys(self):
         st, body = self.release(package="a-b", version="12.0.3", day=77)
-        self.assertEqual((st, body), (201, {"release": {"package": "a-b", "version": "12.0.3", "day": 77}}))
+        self.assertEqual((st, body), (201, {"release": {"ecosystem": "plain", "package": "a-b", "version": "12.0.3", "day": 77}}))
 
     def test_R23_duplicate_is_per_package_and_exact_version(self):
         self.release(version="1.0.0")
@@ -499,7 +499,7 @@ class MoreReleasesAdvisories(DomainCase):
         r = [{"introduced": None, "fixed": "2.0.0"}, {"introduced": "3.0.0", "fixed": None}]
         self.advisory(aid="X:1", package="pkg-1", ranges=r, severity=100, likelihood=0, day=4)
         self.assertEqual(self.get("/advisories/X:1", OPS)[1], {"advisory": {
-            "advisory_id": "X:1", "package": "pkg-1", "ranges": r, "severity": 100, "likelihood": 0,
+            "advisory_id": "X:1", "ecosystem": "plain", "package": "pkg-1", "ranges": r, "severity": 100, "likelihood": 0,
             "published_day": 4, "exploited_day": None}})
 
     def test_R24_get_advisory_roles(self):
@@ -516,7 +516,7 @@ class MoreReleasesAdvisories(DomainCase):
         r = [{"introduced": "1.0.0", "fixed": "1.2.0"}]
         self.advisory(ranges=r, severity=60, likelihood=7, day=2)
         self.assertEqual(self.post("/advisories/A1/exploited", FEED, {"day": 5}),
-                         (200, {"advisory": {"advisory_id": "A1", "package": "libz", "ranges": r, "severity": 60,
+                         (200, {"advisory": {"advisory_id": "A1", "ecosystem": "plain", "package": "libz", "ranges": r, "severity": 60,
                                              "likelihood": 7, "published_day": 2, "exploited_day": 5}}))
 
     def test_R25_second_flag_leaves_first_day(self):
@@ -550,7 +550,7 @@ class MoreScansChanges(DomainCase):
             self.release(package=p)
         self.scan(packages=(("a", "1.0.0"), ("b", "1.0.0")), day=1)
         self.scan(packages=(("c", "1.0.0"),), day=2)
-        self.assertEqual(self.dep()["packages"], [{"package": "c", "version": "1.0.0"}])
+        self.assertEqual(self.dep()["packages"], [{"ecosystem": "plain", "package": "c", "version": "1.0.0"}])
 
     def test_R26_scans_are_per_deployment(self):
         self.release()
@@ -594,7 +594,7 @@ class MoreScansChanges(DomainCase):
         self.scan(day=1)
         d = self.ok(self.post("/deployments/d1/changes", OPS, {"day": 2, "criticality": 4}))["deployment"]
         self.assertEqual(d, {"deployment_id": "d1", "team_id": "t1", "criticality": 4, "windows": [0, 3],
-                             "packages": [{"package": "libz", "version": "1.0.0"}], "last_scan_day": 1})
+                             "packages": [{"ecosystem": "plain", "package": "libz", "version": "1.0.0"}], "last_scan_day": 1})
 
     def test_R28_nulls_and_foreign_fields_are_422(self):
         for b in ({"day": 0, "criticality": None, "windows": None}, {"day": 0, "windows": None}, {"day": 0, "team_id": "t2"},

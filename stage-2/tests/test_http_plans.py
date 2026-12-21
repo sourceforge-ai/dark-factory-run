@@ -68,7 +68,7 @@ class Plans(DomainCase):
         self.assertLessEqual(len(upgrades), slots)
         seen = set()
         for u in upgrades:
-            self.assertEqual(set(u), {"deployment_id", "package", "version"})
+            self.assertEqual(set(u), {"deployment_id", "ecosystem", "package", "version"})
             d, p, v = u["deployment_id"], u["package"], u["version"]
             self.assertNotIn((d, p), seen)
             seen.add((d, p))

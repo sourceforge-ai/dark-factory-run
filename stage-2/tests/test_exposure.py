@@ -37,7 +37,7 @@ class TestOpenClose(ExposureCase):
         self.assertEqual(self.exps()["exposures"], [])
         self.assertEqual(self.advisory(day=5)[0], 201)
         self.assertEqual(self.exps(), {"exposures": [{
-            "deployment_id": "d1", "advisory_id": "A1", "package": "libz", "version": "1.0.0",
+            "deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz", "version": "1.0.0",
             "opened_day": 5, "fix_by": 35, "exploited": False, "overdue": False}], "has_more": False})
 
     def test_r29_scan_opens_exposure_on_scan_day(self):
@@ -138,7 +138,7 @@ class TestOpenClose(ExposureCase):
     def test_r29_exposure_object_has_exactly_the_documented_keys(self):
         self.seed()
         e = self.exps()["exposures"][0]
-        self.assertEqual(sorted(e), sorted(["deployment_id", "advisory_id", "package", "version",
+        self.assertEqual(sorted(e), sorted(["deployment_id", "advisory_id", "ecosystem", "package", "version",
                                             "opened_day", "fix_by", "exploited", "overdue"]))
 
 
