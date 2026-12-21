@@ -42,3 +42,5 @@ tests/test_planner.py asserts strictly rules 3 and 4 (every upgrade closes at le
 - Invariants: an instance is open at D iff opened_day <= D < closed_day; at most one instance of a pair is open
   at a time. Import of a document without `hist_meta` (stage 1/2) is seeded by `history.seed`; reset writes
   `hist_meta`. `State.rollback` bumps the epoch only when something was written.
+### Planner with requirements (H4; notes/stage-3/H4.md)
+`app/planner.py` plan(..., releases {(eco, name): [{"version", "requires"}]}, ...). Rule 3 consistency checked on the deployment's final state; sets found by a bounded repair search; better = bundle greedy by value per newly opened slot, rule-4 fill, compared with the stage-3 starting policy on small worlds. Quarter loss lower than the policy on average at every slot level (-3.1% at 2 slots, -0.1% at 15), worse on 3 of 60 runs by <= 0.36%. Full volume plan 0.26 s (0.35 s over HTTP).
