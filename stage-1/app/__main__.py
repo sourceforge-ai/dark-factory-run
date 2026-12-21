@@ -1,5 +1,5 @@
-"""Stub: no behaviour yet. Exits so every test fails fast."""
-import sys
+import os
 
-sys.stderr.write("not implemented\n")
-sys.exit(1)
+from .server import serve
+
+serve(int(os.environ.get("PORT", "8080")), os.environ.get("DATA_DIR", "/data"))
