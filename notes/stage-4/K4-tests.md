@@ -16,3 +16,4 @@ Against the stage-3 copy every test needing /acceptances fails (expected).
 - test_import_stage1.py `strip_eco` and test_import_stage2.py `strip`: also drop amended_day/withdrawn_day (old exports and old servers have none).
 - test_import_stage2.py I1 replay check: replayed (pre-export) bodies carry neither amended_day nor withdrawn_day (nor accepted_until).
 - test_import_stage3.py (test-writer's, not in my tree): I did not touch it.
+- test_via.py (T3 key-set assert) gains accepted_until.

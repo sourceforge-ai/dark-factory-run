@@ -320,13 +320,14 @@ class Floor(ImportCase):
         self.assertEqual(self.r4("GET", "/summary?as_of=3&known=9", OPS)[0], 200)
 
     def test_J4_known_after_import_hides_later_requests(self):
-        # with known = HIGHEST, a scan that was accepted afterwards (day 9) is invisible
+        # a release of day 9 comes first, then a late scan of day 4: with known = 4 neither has happened yet
         self.assertEqual(self.r4("POST", "/releases", FEED, {"package": "libq", "version": "1.0.0", "day": 9}, "j5-a")[0], 201)
-        self.assertEqual(self.scan("d1", 9, "j5-b", [{"package": "libz", "version": "1.2.0"}])[0], 200)
-        known = self.r4("GET", "/exposures?limit=500&deployment_id=d1&as_of=9&known=%d" % HIGHEST, OPS)
-        plain = self.r4("GET", "/exposures?limit=500&deployment_id=d1&as_of=9", OPS)
-        self.assertEqual(known[0], 200)
+        self.assertEqual(self.scan("d1", HIGHEST, "j5-b", [{"package": "libz", "version": "1.2.0"}])[0], 200)
+        known = self.r4("GET", "/exposures?limit=500&deployment_id=d1&as_of=%d&known=%d" % (HIGHEST, HIGHEST), OPS)
+        plain = self.r4("GET", "/exposures?limit=500&deployment_id=d1&as_of=%d" % HIGHEST, OPS)
+        self.assertEqual(known[0], 200, known)
         self.assertGreater(len(known[1]["exposures"]), len(plain[1]["exposures"]))
+        self.assertEqual(plain[1]["exposures"], [])
 
 
 class Continues(ImportCase):
