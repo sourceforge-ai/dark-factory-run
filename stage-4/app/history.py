@@ -15,6 +15,7 @@ rebuilt when state.epoch changes. No per-day snapshot is kept.
 import bisect
 import re
 
+from . import acceptances
 from .api import bad
 
 EXP_H, DEP_H, META = "exp_hist", "dep_hist", "hist_meta"
@@ -218,10 +219,11 @@ def list_as_of(state, as_of, only, mine, eco, limit, after):
             continue
         a = state.peek("advisories", adv)
         _, version, via = _segment(e, as_of)
+        acc = acceptances.accepted_until(state, dep, adv, as_of)
         out.append({"deployment_id": dep, "advisory_id": adv, "ecosystem": e["ecosystem"], "package": e["package"],
                     "version": version, "via": via, "opened_day": e["opened_day"], "fix_by": e["fix_by"],
                     "exploited": a["exploited_day"] is not None and a["exploited_day"] <= as_of,
-                    "overdue": as_of > e["fix_by"]})
+                    "overdue": as_of > e["fix_by"] and acc is None, "accepted_until": acc})
     return out[:limit], len(out) > limit
 
 
@@ -249,6 +251,9 @@ def _fill(state, h, lo, hi):
                 cuts.add(x)
         if cd:
             cuts.update(cd[bisect.bisect_right(cd, a):bisect.bisect_left(cd, b)])
+        ivs = acceptances.intervals(state, t[0], t[1])
+        for f0, u0 in ivs:
+            cuts.update(x for x in (f0, u0 + 1) if a < x < b)
         pts = sorted(cuts)
         live = state.peek("deployments", t[0])["criticality"] if not cd else None
         for x, y in zip(pts, pts[1:]):
@@ -258,9 +263,12 @@ def _fill(state, h, lo, hi):
                 w *= 10
             if x > fb:
                 w *= 5
+            acc = any(f0 <= x <= u0 for f0, u0 in ivs)
+            if acc:
+                w = 0
             dn[x] += 1
             dn[y] -= 1
-            if x > fb:
+            if x > fb and not acc:
                 do[x] += 1
                 do[y] -= 1
             if ex is not None and ex <= x:
