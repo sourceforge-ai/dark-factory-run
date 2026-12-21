@@ -1,0 +1,2 @@
+# H4 planner tests: stage-3/tests/test_planner.py (62 tests). Contract in header: releases {KEY: [{"version","requires":[{"package","range"}]}]}, plan(day, slots, deployments, exposures, releases, advisories, yanked, frozen).
+Validated with a scratch planner = the file's own baseline (first_tie): all Requirements + Randomised pass; only the 2 R26 optimality tests and the perf test (<1 s) need a real planner.

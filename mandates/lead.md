@@ -59,8 +59,12 @@ production code and no tests. The seats are @test-writer, @implementer, @impleme
   after one resend. Do not wait for it to come back.
 - Name its backup from the task as acting for that seat in the room, record that in the
   work-item table, and send the backup every open item of the seat with the complete handoff.
-- A seat that comes back gets new items; items its backup started stay with the backup. If a
-  seat and its backup are both out, give the items to another seat of the same kind, or to
+- Seats first: address every new item to the seat it belongs to. A backup gets an item only while
+  that seat is out.
+- A seat stays out until it answers. At every heartbeat, send each seat marked out one line asking
+  whether it is available; when it answers, mark it back in the work-item table and give it the
+  next new items. Items its backup already started stay with the backup.
+- If a seat and its backup are both out, give the items to another seat of the same kind, or to
   @planner.
 - If @reviewer is out, its backup is the acting reviewer, the only seat that merges, until you
   hand the role back. Post which seat is the acting reviewer every time it changes.
