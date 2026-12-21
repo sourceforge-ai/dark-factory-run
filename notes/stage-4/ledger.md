@@ -43,3 +43,8 @@ K4 acceptances + accepted_until + weight/overdue/summary   builder impl-2-backup
 K5 planner exclusion of accepted exposures   builder planner-backup   tests test-writer
 K6 stage-3 import + stage-4 export/import round trip   builder impl-2-backup   tests test-writer
 K7 Dockerfile/RUN.md/full checks/harness --stage 4   verifier
+
+## Final status (acting Lead)
+Decisions added: D5 error order (token, role, path, body, key, stale_time, state; amend/withdraw/flag: withdrawn, already_exploited, before_publication; acceptance: 404 then not_exposed); D6 not_exposed = no open exposure at the request's moment; D7 accepted exposures stay in open/exploited counts, only overdue and weight change; D8 equal amendment still sets amended_day; D9 refusals stored after the key check; D10 known not tested on /deployments; A1 flag since restates the past; stage-3 import floors scan day and known, not as_of alone.
+Work items: K1 amendments/withdrawal/since (impl-backup, tests impl-2-backup c3a705f) merged; K2/K3 late scans, by-moment exposures, known (impl-backup 04c136e, tests test-writer 39317fa) merged; K4 acceptances (impl-2-backup 6582459, tests verifier 19cbc80) merged; K5 planner accepted exclusion (planner-backup 845f04a, tests test-writer 220a7ff) merged; K6 stage-3 import (impl-2-backup 4e2ea95, tests test-writer a4a902e) merged; F-K known summary delta (impl-backup 00b2561) merged; closing sweep test_closing4 (test-writer f573a39) merged; K7 RUN.md + full checks (verifier c1f2453) merged.
+Main: c1f2453. Known gaps: planner worse than baseline in ~3% of random worlds (<=0.75%); many simultaneous plans for different days queue behind the lock (plan alone 0.48 s); heavy mixed stress with 84 in flight reaches 1.0-1.4 s (above the 50 in-flight limit).
